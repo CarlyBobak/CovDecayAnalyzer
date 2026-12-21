@@ -19,6 +19,11 @@ workers <- as.integer(args[3]); batch <- if (length(args) >= 4) as.integer(args[
 out_dir <- "results/explore/random-anchor-null-calibration"
 out_csv <- file.path(out_dir, "random-anchor-null-replicates.csv")
 if (Sys.getenv("CDA_CALIB_OUT") != "") out_csv <- Sys.getenv("CDA_CALIB_OUT")
+## Create the output directory if it is missing. write.table() does not create
+## intervening directories, so a run into a fresh checkout, or one started
+## after the previous output was moved aside, would otherwise do the whole
+## computation and then fail on the first batch write.
+dir.create(dirname(out_csv), recursive = TRUE, showWarnings = FALSE)
 
 source("R/setup.R"); load_sim()
 sc <- make_scenario(G = 2L, n = 5L, Delta_std = 0)   # reference nuisance, 5 kb
