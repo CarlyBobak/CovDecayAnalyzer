@@ -1,0 +1,967 @@
+---
+title: "Recovering Figure 3D/E of Longmire et al. 2026 with CovDecayAnalyzer"
+subtitle: "A case-study record of re-running a published analysis (HCMV, WT vs F412V, DMSO vs GCV)"
+author: "Carly Bobak"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    code_folding: show
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    message  = FALSE,
+    warning  = FALSE,
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center",
+    dpi = 120
+)
+```
+
+# Purpose and summary {#purpose}
+
+The HCMV manuscript (Longmire et al. 2026, *Proc. Natl. Acad. Sci. USA*
+123(34):e2618057123)
+reports in its Figure 3D/E a coverage-decay analysis that was run once with
+the lab's original ad hoc pipeline, by another analyst, before
+`CovDecayAnalyzer` existed. This notebook re-runs that analysis on the same
+twenty coverage files with the package, and works out, as far as the
+manuscript allows, what the original analysis did.
+
+This is a record of the recovery, not an introduction to the package. It
+assumes you already know the workflow and it needs the twenty coverage
+files, which are not in the repository. **If you are here to learn the
+package, read the vignettes instead**, starting with
+`vignette("quickstart", package = "CovDecayAnalyzer")`; they run on data
+that ships with the package.
+
+Everything below is computed when the notebook is knit. The prose
+interpretations were written against the numbers shown and should be re-read
+if the data or the code change. The notebook was drafted with Claude Code
+and reviewed by the author.
+
+**Headline results** (details and caveats in each section):
+
+1. **Fig 3D is recovered.** Median-normalized coverage against distance from
+   oriLyt reproduces the published curves.
+2. **Fig 3E slope values are recovered only under two conditions the
+   manuscript does not state:** total coverage is the sum of unique and
+   redundant coverage (not unique alone), *and* the per-sample slope is fit
+   over **all** bins, not over the 0 to 50 kb window plotted in 3D.
+3. **The Fig 3E significance pattern is recovered:** WT DMSO vs F412V DMSO is
+   not significant; the other five pairs are.
+4. **The all-bins slopes are dominated by structural zero-coverage bins**
+   (about 25 per sample, at identical positions in every sample). Excluding
+   them collapses the all-bins slopes toward the windowed values. The
+   published group differences in slope are therefore partly an artifact of
+   these bins interacting with the pseudocount and the median normalization.
+5. **On the all-bins fit, the package's primary mixed model and the two-stage
+   test disagree** (p = 0.31 vs p of about 1e-14). On the 50 kb window they
+   agree. Step 9 documents this and why it is probably happening.
+6. **The package now guards against this.** Analysis functions warn when
+   bins with near-zero normalized coverage enter a fit, and the new
+   `filter_low_coverage_bins()` removes them. After filtering, the mixed
+   model and the two-stage test agree on the all-bins fit as well (Steps 3, 7
+   and 9).
+
+# Setup
+
+## Loading the package
+
+The installed copy of CovDecayAnalyzer predates the two-stage and
+Kruskal-Wallis functions, so this notebook loads the development tree from
+the parent directory. If you are running a current installed release, replace
+the `load_all()` call with `library(CovDecayAnalyzer)`.
+
+```{r libs}
+library(data.table)
+library(ggplot2)
+library(knitr)
+
+pkg_root <- normalizePath("..")
+suppressMessages(devtools::load_all(pkg_root, quiet = TRUE))
+```
+
+Colors follow the project convention: Okabe-Ito for the four categorical
+groups, with no red-green pairs.
+
+```{r palette}
+grp_levels <- c("WT_DMSO", "WT_GCV", "F412V_DMSO", "F412V_GCV")
+okabe <- unname(palette.colors(9, "Okabe-Ito"))
+## Okabe-Ito order: black, orange, sky blue, bluish green, yellow, blue,
+## vermillion, reddish purple, grey.
+grp_cols <- c(WT_DMSO = okabe[7], WT_GCV = okabe[4],
+    F412V_DMSO = okabe[3], F412V_GCV = okabe[8])
+```
+
+A small helper prints p-values in scientific form so that values far below
+0.001 are not rounded to zero in tables (Tukey p-values from `emmeans` bottom
+out near machine precision).
+
+```{r fmt}
+fmt_p <- function(p) ifelse(p < 1e-12, "<1e-12", formatC(p, format = "g",
+    digits = 3))
+```
+
+## The data
+
+`hcmv_case_study_data/` holds twenty breseq `Exported.coverage.tab` files
+(four groups, five replicates), their breseq summaries, a manifest, and
+SHA-256 checksums. The groups are those of Figure 3: wild-type or F412V
+exonuclease-mutant HCMV, treated with 0.1% DMSO vehicle or 1.6 uM
+ganciclovir (GCV), harvested at 96 hours post infection on MRC-5 cells.
+The reference is TB40E5_JPK_MS_man (238,080 bp), with the OriLyt anchor at
+140,000 bp.
+
+```{r manifest}
+data_dir <- normalizePath("hcmv_case_study_data")
+manifest <- read.csv(file.path(data_dir, "manifest", "sample_manifest.csv"),
+    stringsAsFactors = FALSE)
+anchor <- unique(manifest$anchor_position)
+glen   <- unique(manifest$genome_length)
+stopifnot(length(anchor) == 1L, length(glen) == 1L)
+manifest$group <- factor(manifest$group, levels = grp_levels)
+kable(head(manifest[, c("sample_id", "source_sample_name", "group",
+    "replicate")], 8), caption = "First rows of the sample manifest.")
+table(manifest$group)
+```
+
+Verify integrity before analysis (a one-line check, `TRUE` means every
+checksum matched):
+
+```{r checksums}
+chk <- read.table(file.path(data_dir, "manifest", "checksums.sha256"),
+    col.names = c("sha256", "file"), colClasses = "character")
+ok <- vapply(seq_len(nrow(chk)), function(i) {
+    out <- system2("shasum", c("-a", "256", shQuote(file.path(data_dir,
+        sub("^\\*", "", chk$file[i])))), stdout = TRUE)
+    strsplit(out, " ")[[1]][1] == chk$sha256[i]
+}, logical(1))
+all(ok)
+```
+
+A coverage file is one row per base. The columns we need are the strand- and
+uniqueness-specific coverages:
+
+```{r peek}
+kable(fread(file.path(data_dir, manifest$coverage_file[6]),
+    skip = 140000, nrows = 4))
+```
+
+# What the original analysis did, and what it left unsaid
+
+From the manuscript Methods ("Genomic sequencing and computational
+analysis"):
+
+1. Total coverage at each base is the sum across strands and mapping
+   categories.
+2. The genome is cut into non-overlapping 1,000 bp bins; each bin's mean
+   coverage is computed.
+3. Each sample is divided by the median coverage of the entire sample.
+4. Distance is the absolute distance from the bin midpoint to oriLyt
+   (140,000).
+5. For each sample, log(normalized coverage) is regressed on distance by
+   ordinary least squares; the slope is the decay rate.
+6. Per-sample slopes are compared across groups with pairwise permutation
+   tests and Benjamini-Hochberg (BH) correction.
+7. Figure 3D shows LOESS curves over 0 to 50 kb.
+
+These steps map one-to-one onto the package: steps 1 to 3 are
+`load_all_samples()`, step 4 is `add_distance_from_anchor()`, step 5 is
+`fit_decay_slopes()`, and step 6 corresponds to the package's two-stage and
+Kruskal-Wallis comparators. Four details are **not** specified, and we treat
+them as unknowns to be recovered:
+
+| Unknown | Candidates tried here |
+|---|---|
+| What counts as "total coverage" | (1) unique only; (2) unique + redundant; (3) unique + redundant + raw redundant |
+| Which bins enter the slope fit | the 0 to 50 kb window, or all bins |
+| The permutation test statistic | difference in group means (used here) |
+| How zero-coverage bins are handled | the package default pseudocount, `epsilon = 1e-5` |
+
+The manuscript's Methods say the reads were aligned with Bowtie2 to GRCh38
+and human reads removed; the staged files are the breseq coverage tables from
+the lab's main pipeline for the same samples, so the alignment step is
+upstream of everything here.
+
+# Step 1: build the per-bin table under three coverage definitions
+
+`load_all_samples()` reads each file, sums the four coverage columns, bins,
+and median-normalizes. The package's reader hard-codes the sum of the
+unique and redundant columns, which is definition 2. To try definitions 1 and
+3 without touching the package, we write derived copies of the coverage files
+with the redundant columns edited, and point `load_all_samples()` at them.
+
+```{r defs}
+derive_files <- function(def) {
+    if (def == "def2_unique_redundant") {
+        return(file.path(data_dir, manifest$coverage_file))
+    }
+    d_out <- file.path(tempdir(), def)
+    dir.create(d_out, showWarnings = FALSE)
+    vapply(seq_len(nrow(manifest)), function(i) {
+        d <- fread(file.path(data_dir, manifest$coverage_file[i]),
+            select = c("position", "unique_top_cov", "unique_bot_cov",
+                "redundant_top_cov", "redundant_bot_cov",
+                "raw_redundant_top_cov", "raw_redundant_bot_cov"))
+        if (def == "def1_unique") {
+            d[, c("redundant_top_cov", "redundant_bot_cov") := 0L]
+        } else if (def == "def3_unique_redundant_raw") {
+            d[, redundant_top_cov := redundant_top_cov + raw_redundant_top_cov]
+            d[, redundant_bot_cov := redundant_bot_cov + raw_redundant_bot_cov]
+        }
+        f <- file.path(d_out, paste0(manifest$sample_id[i], ".tab"))
+        fwrite(d, f, sep = "\t")
+        f
+    }, character(1))
+}
+
+def_names <- c("def1_unique", "def2_unique_redundant",
+    "def3_unique_redundant_raw")
+
+combined <- lapply(setNames(def_names, def_names), function(def) {
+    meta <- data.frame(sample = manifest$sample_id,
+        group = as.character(manifest$group),
+        coverage_file = derive_files(def), stringsAsFactors = FALSE)
+    cb <- CovDecayAnalyzer::load_all_samples(meta, bin_size = 1000L,
+        genome_length = glen)
+    cb$group <- factor(cb$group, levels = grp_levels)
+    CovDecayAnalyzer::add_distance_from_anchor(cb, anchor,
+        genome_length = glen)
+})
+vapply(combined, nrow, integer(1))
+```
+
+Each table has `r nrow(combined[[1]]) / 20` bins per sample (238 bins of
+1 kb, plus a short final bin).
+
+Here is the first look at what a normalized sample looks like. Pick one WT
+GCV sample and plot normalized coverage along the genome, marking the 0 to
+50 kb window around oriLyt.
+
+```{r fig-genome, fig.height = 3.8}
+ex <- as.data.frame(combined$def2_unique_redundant)
+ex <- ex[ex$sample %in% c("WT_DMSO_rep1", "WT_GCV_rep1"), ]
+ggplot(ex, aes(bin_mid / 1000, norm_cov, colour = group)) +
+    annotate("rect", xmin = (anchor - 50000) / 1000,
+        xmax = (anchor + 50000) / 1000, ymin = -Inf, ymax = Inf,
+        alpha = 0.12) +
+    geom_vline(xintercept = anchor / 1000, linetype = 2) +
+    geom_line() +
+    scale_colour_manual(values = grp_cols) +
+    labs(x = "Position (kb)", y = "Median-normalized coverage",
+        title = "One WT DMSO and one WT GCV sample, definition 2",
+        subtitle = "Shaded: oriLyt +/- 50 kb; dashed: oriLyt") +
+    theme_minimal(base_size = 11)
+```
+
+**Interpretation.** The WT GCV sample peaks around oriLyt and falls off
+toward both ends (chain termination near the origin); the DMSO sample is
+flat. The dips toward 0 are not noise: they are bins with essentially no
+reads, discussed in Step 7.
+
+## Sanity check: definition 2 is the package's own default
+
+Definition 2 reads the original files unmodified, so it is exactly what a
+user would get from a normal `load_all_samples()` call. The derived-file
+route for definitions 1 and 3 is validated by a unit check: with zeroed
+redundant columns the per-base total must equal the unique-only sum.
+
+```{r derived-check}
+f1 <- fread(derive_files("def1_unique")[1])
+f0 <- fread(file.path(data_dir, manifest$coverage_file[1]))
+all.equal(f1$unique_top_cov + f1$unique_bot_cov +
+    f1$redundant_top_cov + f1$redundant_bot_cov,
+    f0$unique_top_cov + f0$unique_bot_cov)
+```
+
+# Step 2: the Fig 3D analogue
+
+Figure 3D plots normalized (not log) coverage against distance from oriLyt
+for the first 50 kb, as points with a LOESS smoother per group. The
+smoother is for display only; no test uses it.
+
+```{r fig-3D, fig.height = 4.5}
+plot_3D <- function(cb, title) {
+    dd <- as.data.frame(cb)
+    dd <- dd[dd$distance_from_anchor <= 50000, ]
+    ggplot(dd, aes(distance_from_anchor, norm_cov, colour = group,
+            fill = group)) +
+        geom_point(alpha = 0.25, size = 0.6) +
+        geom_smooth(method = "loess", formula = y ~ x, se = TRUE,
+            alpha = 0.2) +
+        scale_colour_manual(values = grp_cols) +
+        scale_fill_manual(values = grp_cols) +
+        labs(x = "Distance from oriLyt (bp)",
+            y = "Normalized coverage (median normalized)", title = title) +
+        theme_minimal(base_size = 11)
+}
+plot_3D(combined$def2_unique_redundant,
+    "Fig 3D analogue (definition 2: unique + redundant)")
+```
+
+**Interpretation.** This matches the published panel in all the features
+that matter. WT GCV starts near 1.7 at the origin and decays to 1.0 by about
+50 kb. F412V GCV starts near 1.1 and decays slowly. Both DMSO groups are flat
+near 1.0. The qualitative biological claim of the paper (GCV causes read
+accumulation at oriLyt in WT, much less in F412V) is visible in the raw
+normalized coverage, before any statistics.
+
+Because the 0 to 50 kb window contains no redundant coverage at all (checked
+in the next chunk), this panel looks the same under all three definitions.
+
+```{r window-redundant}
+w <- fread(file.path(data_dir, manifest$coverage_file[6]),
+    select = c("position", "redundant_top_cov", "redundant_bot_cov",
+        "raw_redundant_top_cov", "raw_redundant_bot_cov"))
+w <- w[position >= anchor - 50000 & position <= anchor + 50000]
+colSums(w[, -1])
+```
+
+# Step 3: per-sample slopes, two ways
+
+`fit_decay_slopes()` fits `log_norm_cov ~ distance_from_anchor` per sample
+by ordinary least squares. The unknown is *which bins*: the manuscript plots
+0 to 50 kb but does not say whether the fit used the window. We run both.
+
+```{r slopes}
+get_slopes <- function(cb, window) {
+    s <- as.data.frame(CovDecayAnalyzer::fit_decay_slopes(cb,
+        anchor_position = anchor, window = window))
+    s$group <- factor(s$group, levels = grp_levels)
+    s
+}
+fits <- list(window50kb = 50000, allbins = NULL)
+slopes <- lapply(combined, function(cb) {
+    list(window50kb = get_slopes(cb, 50000), allbins = get_slopes(cb, NULL))
+})
+
+summ <- do.call(rbind, lapply(def_names, function(d) {
+    do.call(rbind, lapply(names(fits), function(f) {
+        s <- slopes[[d]][[f]]
+        a <- aggregate(slope ~ group, s,
+            function(x) c(mean = mean(x), sd = sd(x)))
+        data.frame(definition = d, fit = f, group = a$group,
+            mean_slope = a$slope[, "mean"], sd_slope = a$slope[, "sd"])
+    }))
+}))
+```
+
+## The package warns about the all-bins fit
+
+This notebook hides warnings so that tables stay readable, but the all-bins
+fits above are not silent. Fitting on all bins triggers a warning from the
+package, which we capture here to show it. The 0 to 50 kb window, which
+contains no near-zero bins, does not.
+
+```{r warn-demo}
+count_lowcov_warnings <- function(expr) {
+    n <- 0L
+    withCallingHandlers(expr, cda_low_coverage_warning = function(w) {
+        n <<- n + 1L
+        invokeRestart("muffleWarning")
+    })
+    n
+}
+d2_all <- combined$def2_unique_redundant
+w <- tryCatch(CovDecayAnalyzer::fit_decay_slopes(d2_all,
+    anchor_position = anchor), warning = function(w) w)
+class(w)
+cat(strwrap(conditionMessage(w), width = 78), sep = "\n")
+c(all_bins = count_lowcov_warnings(CovDecayAnalyzer::fit_decay_slopes(
+        d2_all, anchor_position = anchor)),
+    window_50kb = count_lowcov_warnings(CovDecayAnalyzer::fit_decay_slopes(
+        d2_all, anchor_position = anchor, window = 50000)))
+```
+
+The warning names its own fix, `filter_low_coverage_bins()`, which Step 7
+applies. The same warning is raised, once per call, by `test_decay_slopes()`,
+`test_decay_slopes_two_stage()`, `test_decay_slopes_kw()` and
+`test_decay_significance()`.
+
+The slopes for definition 2:
+
+```{r tab-slopes-def2}
+kable(subset(summ, definition == "def2_unique_redundant")[,
+    c("fit", "group", "mean_slope", "sd_slope")],
+    digits = 10, format.args = list(scientific = TRUE, digits = 3),
+    row.names = FALSE,
+    caption = paste("Per-sample OLS slopes of log normalized coverage on",
+        "distance (per bp), definition 2. Mean and SD across the five",
+        "replicates."))
+```
+
+```{r fig-3E-def2, fig.width = 8, fig.height = 4}
+sl <- rbind(
+    transform(slopes$def2_unique_redundant$window50kb,
+        fit = "Slope fit: 0 to 50 kb window"),
+    transform(slopes$def2_unique_redundant$allbins,
+        fit = "Slope fit: all bins"))
+ggplot(sl, aes(group, slope, fill = group)) +
+    geom_boxplot(outlier.shape = NA, alpha = 0.6) +
+    geom_point(position = position_jitter(width = 0.08, height = 0),
+        size = 1.6) +
+    facet_wrap(~ fit, scales = "free_y") +
+    scale_fill_manual(values = grp_cols) +
+    labs(x = NULL, y = "Slope (log coverage per bp)",
+        title = "Fig 3E analogue (definition 2)") +
+    theme_minimal(base_size = 10) +
+    theme(legend.position = "none",
+        axis.text.x = element_text(angle = 25, hjust = 1))
+```
+
+**Interpretation.** The two panels are very different pictures of the same
+samples.
+
+- *Windowed fit.* The DMSO groups have slopes of about zero (flat), F412V GCV
+  is about -3e-6 per bp, and WT GCV is about -1.1e-5 per bp. This is the
+  direct numerical counterpart of Fig 3D: log(1.7) over about 50 kb is
+  about 1.1e-5 per bp.
+- *All-bins fit.* All four groups have strongly negative slopes of about
+  -3.8e-5 to -4.4e-5, DMSO groups included, even though Fig 3D shows the
+  DMSO groups flat. A negative slope in the unaffected control groups is the
+  first sign that the all-bins fit is measuring something other than
+  replication decay (see Step 7).
+
+# Step 4: which fit and which definition did the original use?
+
+Figure 3E is a low-resolution raster, and its y-axis tick labels are blurry.
+Reading the box positions against the ticks (-3.3, -3.6, -3.9, -4.2, all x
+1e-5) gives approximate values with an uncertainty of about 0.03e-5. We use
+these only to choose between candidate analyses, not as data.
+
+```{r paper-readoff}
+paper <- data.frame(
+    group = factor(c("WT_DMSO", "WT_GCV", "F412V_DMSO", "F412V_GCV"),
+        levels = grp_levels),
+    paper_readoff = c(-3.77, -4.34, -3.75, -3.99) * 1e-5)
+
+cmp <- do.call(rbind, lapply(def_names, function(d) {
+    s <- slopes[[d]]$allbins
+    a <- aggregate(slope ~ group, s, mean)
+    data.frame(definition = d, group = a$group, package_allbins = a$slope)
+}))
+cmp <- merge(cmp, paper, by = "group")
+cmp$diff <- cmp$package_allbins - cmp$paper_readoff
+rmse <- aggregate(diff ~ definition, cmp, function(x) sqrt(mean(x^2)))
+names(rmse)[2] <- "rmse_vs_readoff"
+kable(rmse, format.args = list(scientific = TRUE, digits = 3),
+    caption = "RMSE of the all-bins group means against the values read from Fig 3E.")
+```
+
+```{r fig-compare, fig.width = 7.5, fig.height = 4}
+ggplot(cmp, aes(group)) +
+    geom_point(aes(y = package_allbins, shape = definition,
+        colour = definition), size = 3, position = position_dodge(0.5)) +
+    geom_point(aes(y = paper_readoff), shape = 95, size = 14,
+        colour = "black") +
+    scale_colour_manual(values = okabe[c(2, 6, 7)]) +
+    labs(x = NULL, y = "Mean slope (per bp), all-bins fit",
+        title = "Package vs values read off Fig 3E (black bars)",
+        subtitle = "Black bars are approximate; definition 2 sits on them") +
+    theme_minimal(base_size = 10)
+```
+
+```{r tab-compare}
+kable(cmp[order(cmp$definition, cmp$group), c("definition", "group",
+    "package_allbins", "paper_readoff", "diff")],
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = "Group means by definition against the Fig 3E read-off.")
+```
+
+**Interpretation.** Definition 2 (unique + redundant) with the all-bins fit
+lands within about 0.02e-5 of every box in Figure 3E, which is the limit of
+how accurately the figure can be read. Definition 1 is consistently too steep (by 0.05e-5 to 0.14e-5) and
+definition 3 consistently too shallow (by 0.05e-5 to 0.07e-5). The windowed
+slopes, at about -1.1e-5 or flatter, are far outside the axis range of Fig 3E
+altogether, so the original fit used all bins. The match with the package's
+own default (definition 2) also implies the original used the same
+`epsilon = 1e-5` pseudocount: the all-bins slopes depend strongly on it, and
+only that value lands inside the Fig 3E axis range (tested in Step 7).
+
+Caveat. This is an inference from a blurry raster, not from the original
+analyst's code. A confirmation from that analyst of (i) summed columns, (ii)
+all-bins fit, (iii) the pseudocount would close it.
+
+# Step 5: pairwise permutation tests with BH correction
+
+The original compared per-sample slopes across groups with "pairwise
+permutation testing (with BH correction)". The test statistic is not stated.
+We use the difference in group means, with exact enumeration: for two groups
+of five there are choose(10, 5) = 252 relabelings, so the smallest possible
+two-sided p-value is 2/252 = 0.0079.
+
+```{r perm}
+perm_pair <- function(x, y) {
+    v <- c(x, y); n <- length(x)
+    obs <- mean(x) - mean(y)
+    idx <- combn(length(v), n)
+    d <- apply(idx, 2, function(i) mean(v[i]) - mean(v[-i]))
+    mean(abs(d) >= abs(obs) - 1e-15)
+}
+pairwise_perm <- function(s) {
+    pr <- combn(grp_levels, 2)
+    res <- do.call(rbind, lapply(seq_len(ncol(pr)), function(k) {
+        a <- s$slope[s$group == pr[1, k]]
+        b <- s$slope[s$group == pr[2, k]]
+        data.frame(group1 = pr[1, k], group2 = pr[2, k],
+            mean_diff = mean(a) - mean(b), p_perm = perm_pair(a, b))
+    }))
+    res$p_BH <- p.adjust(res$p_perm, method = "BH")
+    res$sig <- cut(res$p_BH, c(-Inf, 0.001, 0.01, 0.05, Inf),
+        labels = c("***", "**", "*", "ns"))
+    res
+}
+perm <- lapply(slopes, function(x) lapply(x, pairwise_perm))
+```
+
+```{r tab-perm-def2}
+kable(perm$def2_unique_redundant$allbins,
+    format.args = list(digits = 3),
+    caption = paste("Pairwise exact permutation tests on per-sample slopes,",
+        "definition 2, all-bins fit (the analysis that matches Fig 3E)."))
+```
+
+```{r tab-perm-window}
+kable(perm$def2_unique_redundant$window50kb,
+    format.args = list(digits = 3),
+    caption = "Same tests, definition 2, 0 to 50 kb window fit.")
+```
+
+**Interpretation.** Both fit ranges give the same pattern as Figure 3E: WT
+DMSO vs F412V DMSO is not significant (the two untreated viruses do not
+differ in decay), and the other five pairs are. Within the permutation
+resolution, five p-values are tied at the minimum possible value
+(2/252 = 0.0079, BH-adjusted 0.0095), so with five replicates per group the
+test cannot say *how much* more significant any one pair is than another. The
+figure shows `*` for all five and the legend defines only `*` and `ns`; our
+adjusted p of 0.0095 would be `**` under the usual thresholds. We cannot tell
+whether the original used a different statistic or a Monte Carlo
+permutation with a different floor. This does not change the conclusions.
+
+# Step 6: sensitivity to the coverage definition
+
+Definitions 1, 2 and 3 produce identical windowed slopes (the window has no
+redundant coverage) and slightly different all-bins slopes (redundant
+coverage exists in the repeat regions, which are in the all-bins fit).
+
+```{r tab-def-sens}
+kable(reshape(subset(summ, fit == "allbins")[, c("definition", "group",
+        "mean_slope")], idvar = "group", timevar = "definition",
+        direction = "wide"),
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = "All-bins mean slope per group under each coverage definition.")
+kable(reshape(subset(summ, fit == "window50kb")[, c("definition", "group",
+        "mean_slope")], idvar = "group", timevar = "definition",
+        direction = "wide"),
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = "Windowed mean slope per group: identical across definitions.")
+```
+
+```{r perm-def-sens}
+ps <- do.call(rbind, lapply(def_names, function(d) {
+    x <- perm[[d]]$allbins
+    data.frame(definition = d, pair = paste(x$group1, x$group2, sep = " vs "),
+        sig = x$sig)
+}))
+kable(reshape(ps, idvar = "pair", timevar = "definition",
+    direction = "wide"), row.names = FALSE,
+    caption = "Permutation significance (all-bins fit) by definition.")
+```
+
+**Interpretation.** The choice among the three definitions changes slope
+magnitudes by a few percent but never changes a significance call. The
+definition matters for matching the published *numbers*, not for the
+published *conclusions*.
+
+# Step 7: why the all-bins slopes are not a clean decay measure
+
+The all-bins slopes are strongly negative even in groups where Fig 3D shows
+flat coverage. The reason is visible in the per-bin data.
+
+```{r zero-bins}
+cb2 <- as.data.frame(combined$def2_unique_redundant)
+low <- cb2[cb2$norm_cov < 0.05, ]
+per_sample <- table(low$sample)
+range(per_sample)
+sort(unique(low$bin_mid))
+range(cb2$log_norm_cov)
+```
+
+Every sample has the same 25 or 26 bins with essentially no coverage (the
+first 10 kb, a pair of bins near 54 to 56 kb, and everything past about
+224 kb). With `epsilon = 1e-5` such a bin has `log_norm_cov` of about
+-11.5, while ordinary bins sit between about -0.5 and 0.8. Those bins are
+at identical positions in every sample, so they are structure, not noise,
+but they are also very high-leverage points for an OLS line: they sit at
+the far end of the distance axis (up to 139.5 kb from oriLyt) and about 12
+log units below everything else.
+
+```{r fig-zero, fig.height = 4}
+ggplot(cb2, aes(distance_from_anchor / 1000, log_norm_cov,
+        colour = group)) +
+    geom_point(alpha = 0.35, size = 0.7) +
+    scale_colour_manual(values = grp_cols) +
+    labs(x = "Distance from oriLyt (kb)", y = "log(norm_cov + 1e-5)",
+        title = "All bins, all samples (definition 2)",
+        subtitle = "Points near -11.5 are the structural zero bins") +
+    theme_minimal(base_size = 11)
+```
+
+The leverage of those bins depends on each sample's median normalization
+(they sit at a fixed log value while the other bins shift by the log of the
+normalization constant), so groups with different normalized coverage levels
+get different all-bins slopes even if their decay along the covered region
+were identical.
+
+## Removing them with `filter_low_coverage_bins()`
+
+The package function drops bins whose normalized coverage is below
+`min_norm_cov` (default 0.05, i.e. 5% of the sample's median bin coverage) and
+reports what it removed:
+
+```{r filter-demo, message = TRUE}
+f2 <- CovDecayAnalyzer::filter_low_coverage_bins(
+    combined$def2_unique_redundant)
+rb <- attr(f2, "removed_bins")
+## Where the removed bins are, in kb, collapsed over samples
+tab_rb <- as.data.frame(table(bin_start_kb = floor(rb$bin_mid / 1000)))
+tab_rb$Freq <- as.integer(tab_rb$Freq)
+names(tab_rb)[2] <- "samples_with_bin_removed"
+kable(tab_rb[tab_rb$samples_with_bin_removed < 20, ],
+    caption = "Bins removed in fewer than all 20 samples (edge bins).")
+table(removed_in_n_samples = as.integer(table(rb$bin_mid)))
+```
+
+Of the 26 distinct bins removed, 25 are removed in all 20 samples, which is
+what structural (unmappable) regions look like. The one exception is a
+partially covered bin at the edge of the 54 to 56 kb gap, removed in only 3
+samples. A bin removed
+in only one group would instead point to biology (for example a deletion), and
+the `removed_bins` attribute is there so you can check for that.
+
+```{r excl}
+excl <- lapply(combined, CovDecayAnalyzer::filter_low_coverage_bins,
+    quiet = TRUE)
+c(warnings_after_filter = count_lowcov_warnings(
+    CovDecayAnalyzer::fit_decay_slopes(excl$def2_unique_redundant,
+        anchor_position = anchor)))
+slopes_ex <- lapply(excl, get_slopes, window = NULL)
+ex_tab <- do.call(rbind, lapply(def_names, function(d) {
+    a <- aggregate(slope ~ group, slopes_ex[[d]], mean)
+    data.frame(definition = d, group = a$group, mean_slope = a$slope)
+}))
+kable(subset(ex_tab, definition == "def2_unique_redundant")[, -1],
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = paste("All-bins slopes after excluding bins with",
+        "normalized coverage below 0.05 (definition 2)."))
+kable(perm_ex <- pairwise_perm(slopes_ex$def2_unique_redundant),
+    format.args = list(digits = 3),
+    caption = "Pairwise permutation tests with zero bins excluded.")
+```
+
+**Interpretation.** After filtering the package no longer warns, and with the
+zero bins excluded the all-bins slopes are
+about -2e-7 for the two DMSO groups, about -2.8e-6 for F412V GCV, and about
+-7.1e-6 for WT GCV. That is the same ordering and roughly the same size as
+the windowed fit and the shape of Figure 3D. Two things follow.
+
+1. The biological conclusion survives: WT GCV decays fastest, F412V GCV
+   decays intermediately, and the DMSO groups are flat, and the permutation
+   tests still separate GCV from DMSO in each virus and WT GCV from F412V
+   GCV.
+2. The *published slope values* (about -3.8e-5 to -4.4e-5) do not measure
+   replication decay. They are largely the leverage of the shared zero bins,
+   and the group differences in those numbers (about 6e-6 between WT GCV
+   and WT DMSO) are partly a consequence of normalization levels. We
+   recommend the case study report the windowed fit as the primary analysis
+   and the all-bins fit only as the reproduction of the original.
+
+## Choosing the threshold
+
+The default of 0.05 was not tuned to this data set, so we check how much the
+answer depends on it. Each row filters the definition 2 data at the given
+threshold and refits on all bins.
+
+```{r thr}
+thr_tab <- do.call(rbind, lapply(c(NA, 0.001, 0.01, 0.05, 0.1), function(th) {
+    d <- if (is.na(th)) combined$def2_unique_redundant else
+        CovDecayAnalyzer::filter_low_coverage_bins(
+            combined$def2_unique_redundant, min_norm_cov = th, quiet = TRUE)
+    l  <- CovDecayAnalyzer::test_decay_slopes(d, anchor_position = anchor)
+    t2 <- CovDecayAnalyzer::test_decay_slopes_two_stage(d,
+        anchor_position = anchor)
+    sl <- get_slopes(d, NULL)
+    mm <- aggregate(slope ~ group, sl, mean)
+    data.frame(min_norm_cov = th,
+        bins_removed = if (is.na(th)) 0L else attr(d, "n_removed"),
+        warns_at_0.05 = count_lowcov_warnings(
+            CovDecayAnalyzer::fit_decay_slopes(d, anchor_position = anchor)),
+        LMM_F = l$F_stat, LMM_p = formatC(l$p_value, format = "e", digits = 1),
+        twostage_p = formatC(t2$p_value, format = "e", digits = 1),
+        WT_GCV_slope = mm$slope[mm$group == "WT_GCV"],
+        WT_DMSO_slope = mm$slope[mm$group == "WT_DMSO"])
+}))
+kable(thr_tab, format.args = list(digits = 3), row.names = FALSE,
+    caption = paste("Sensitivity of the all-bins fit to `min_norm_cov`",
+        "(NA = unfiltered). Windowed reference: WT GCV -1.1e-5, WT DMSO",
+        "3e-7."))
+```
+
+**Interpretation.** Unfiltered, the mixed model fails to reject (F about 1.3)
+while the two-stage test rejects strongly. At every filtering threshold shown
+both tests reject, so the disagreement is gone; what differs is how well the
+mixed model recovers. Between 0.01 and 0.05 the answer is on a plateau (500 vs 503
+bins removed; essentially identical F and slopes), so the default is not
+fragile here. A threshold of 0.001 removes only the exact zeros and leaves the
+partially covered edge bins, which still distort the fit (WT GCV slope
+-9e-6 vs -7e-6; LMM F halves). A threshold of 0.1 starts removing bins that
+are covered and informative: the slopes keep moving and the WT DMSO slope
+changes sign. The warning uses the fixed 0.05 level, so filtering at a lower
+threshold (0.01 here) still triggers it; that is the intended prompt to look,
+not a sign that the filter failed.
+
+**A caution on steep decay.** The threshold is relative to the sample's median
+bin. A genuinely steep decay can push far bins legitimately below 5% of the
+median (a decay of about -3e-5 per bp across 100 kb does). Those bins are
+real, covered, and carry decay information, and filtering them would bias the
+slope toward zero. If the warning fires on data where the low bins are not at
+the same positions in every sample, inspect `removed_bins`, prefer a
+`window`, or lower `min_norm_cov`.
+
+## The all-bins slopes depend on the pseudocount
+
+If the zero bins drive the all-bins slope, then the slope must depend on
+`epsilon`, the offset inside `log()`. We re-load definition 2 with larger
+offsets and refit (the windowed fit is shown for contrast; it contains no
+near-zero bins).
+
+```{r eps}
+eps_vals <- c(1e-5, 1e-3, 1e-2, 1e-1, 1)
+meta2 <- data.frame(sample = manifest$sample_id,
+    group = as.character(manifest$group),
+    coverage_file = file.path(data_dir, manifest$coverage_file),
+    stringsAsFactors = FALSE)
+eps_tab <- do.call(rbind, lapply(eps_vals, function(e) {
+    cb <- CovDecayAnalyzer::load_all_samples(meta2, bin_size = 1000L,
+        genome_length = glen, epsilon = e)
+    cb$group <- factor(cb$group, levels = grp_levels)
+    do.call(rbind, lapply(c("window50kb", "allbins"), function(f) {
+        s <- get_slopes(cb, if (f == "window50kb") 50000 else NULL)
+        a <- aggregate(slope ~ group, s, mean)
+        data.frame(epsilon = e, fit = f, group = a$group, mean_slope = a$slope)
+    }))
+}))
+kable(reshape(subset(eps_tab, fit == "allbins")[, c("epsilon", "group",
+        "mean_slope")], idvar = "epsilon", timevar = "group",
+        direction = "wide"),
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = "All-bins mean slope by pseudocount (definition 2).")
+kable(reshape(subset(eps_tab, fit == "window50kb")[, c("epsilon", "group",
+        "mean_slope")], idvar = "epsilon", timevar = "group",
+        direction = "wide"),
+    format.args = list(scientific = TRUE, digits = 3), row.names = FALSE,
+    caption = "Windowed mean slope by pseudocount (definition 2).")
+```
+
+**Interpretation.** The all-bins slopes shrink by roughly an order of
+magnitude as `epsilon` goes from 1e-5 to 1 (WT DMSO from -3.8e-5 to
+-0.2e-5), and the WT GCV minus WT DMSO difference narrows from about 0.6e-5
+to about 0.3e-5. The windowed slopes barely move up to `epsilon = 0.1`. Two
+consequences. First, the published Fig 3E values (about -3.8e-5 to -4.4e-5)
+are only reproduced at `epsilon = 1e-5`, which is evidence that the original
+analysis used the same offset as the package default (the all-bins row for
+1e-5 is the only one inside the Fig 3E axis range). Second, an all-bins slope
+that changes by 10x with an arbitrary constant is not a stable measure of
+replication decay. This partly addresses the pseudocount follow-up in
+`NOTES.md` as it applies to slope estimation; it does not address the
+dropout miscalibration question that item was written for.
+
+# Step 8: the package's recommended tests
+
+The package's primary test is the mixed model `test_decay_slopes()`; the two
+comparators are `test_decay_slopes_two_stage()` (pooled-variance ANOVA on
+per-sample slopes) and `test_decay_slopes_kw()` (Kruskal-Wallis with
+permutation omnibus and permutation Dunn, `perm_gated`). With four groups of
+five, the Kruskal-Wallis omnibus cannot be enumerated (about 1e10
+relabelings), so a seeded random permutation is used.
+
+```{r pkg-tests}
+run_tests <- function(cb, window) {
+    list(
+        lmm = CovDecayAnalyzer::test_decay_slopes(cb,
+            anchor_position = anchor, window = window),
+        two = CovDecayAnalyzer::test_decay_slopes_two_stage(cb,
+            anchor_position = anchor, window = window, variant = "pooled"),
+        kw = CovDecayAnalyzer::test_decay_slopes_kw(cb,
+            anchor_position = anchor, window = window,
+            variant = "perm_gated", seed = 1L))
+}
+d2 <- combined$def2_unique_redundant
+tests <- list(
+    "0 to 50 kb window"       = run_tests(d2, 50000),
+    "all bins"                = run_tests(d2, NULL),
+    "all bins, zero bins out" = run_tests(excl$def2_unique_redundant, NULL))
+
+tab_tests <- do.call(rbind, lapply(names(tests), function(nm) {
+    t <- tests[[nm]]
+    data.frame(fit = nm,
+        LMM_F = t$lmm$F_stat, LMM_p = t$lmm$p_value,
+        LMM_singular = t$lmm$singular,
+        twostage_F = t$two$F_stat, twostage_p = t$two$p_value,
+        KW_H = t$kw$statistic, KW_p = t$kw$p_value)
+}))
+tab_tests[c("LMM_p", "twostage_p", "KW_p")] <-
+    lapply(tab_tests[c("LMM_p", "twostage_p", "KW_p")], fmt_p)
+kable(tab_tests, format.args = list(digits = 3),
+    caption = paste("Omnibus tests of equal slopes across the four groups,",
+        "definition 2."))
+```
+
+Pairwise results from the primary model on the windowed fit:
+
+```{r pkg-pairs}
+kable(transform(tests[["0 to 50 kb window"]]$lmm$pairwise,
+        p.value = fmt_p(p.value)),
+    format.args = list(digits = 3),
+    caption = "LMM pairwise contrasts (Tukey), 0 to 50 kb window.")
+```
+
+And on the all-bins fit:
+
+```{r pkg-pairs-all}
+kable(transform(tests[["all bins"]]$lmm$pairwise,
+        p.value = fmt_p(p.value)),
+    format.args = list(digits = 3),
+    caption = "LMM pairwise contrasts (Tukey), all bins.")
+```
+
+**Interpretation.**
+
+- On the 0 to 50 kb window, all three tests reject strongly and agree; the
+  mixed model's pairwise contrasts match the permutation pattern (five of six
+  pairs significant; only WT DMSO vs F412V DMSO is not). The
+  Kruskal-Wallis permutation omnibus rejects but its permutation Dunn
+  post-hoc is less powerful at n = 5, as expected from the simulation work.
+- On the **all-bins** fit the mixed model does **not** reject (F about 1.3,
+  p about 0.31, with a singular fit) while the two-stage ANOVA on the same
+  data rejects at p of about 1e-14. This is the opposite of the
+  "approximately equivalent" result from the simulations, and is explained
+  next.
+- With the zero bins excluded the three tests agree again.
+
+# Step 9: why the mixed model and the two-stage test disagree on all bins
+
+The mixed model estimates a between-sample variance of the slope and a
+residual variance; the slope's standard error depends on both. Comparing the
+variance components across the three fits shows what goes wrong.
+
+```{r varcorr}
+## test_decay_slopes() reports both variance components on the returned
+## object: `tau_slope` in per-bp units and `sigma_resid` as the residual SD.
+## The table below works in the model's scaled units, so multiply tau back.
+vc <- function(fit_obj) {
+    c(random_slope_SD_scaled = fit_obj$tau_slope * fit_obj$distance_scale,
+      residual_SD = fit_obj$sigma_resid)
+}
+## Per-sample OLS slopes for each of the three fits, for comparison.
+ols <- list(
+    "0 to 50 kb window"       = get_slopes(d2, 50000),
+    "all bins"                = get_slopes(d2, NULL),
+    "all bins, zero bins out" = get_slopes(excl$def2_unique_redundant, NULL))
+vtab <- do.call(rbind, lapply(names(tests), function(nm) {
+    t <- tests[[nm]]
+    s <- ols[[nm]]
+    ## mean within-group SD of per-sample slopes, in the model's scaled units
+    ssd <- mean(tapply(s$slope, s$group, sd)) * t$lmm$distance_scale
+    data.frame(fit = nm, t(vc(t$lmm)),
+        observed_OLS_slope_SD_scaled = ssd,
+        slope_SE_LMM_per_bp = t$lmm$group_slopes$SE[1],
+        slope_SE_twostage_per_bp = t$two$group_slopes$se[1])
+}))
+kable(vtab, format.args = list(digits = 3),
+    caption = paste("Variance components of the primary model. Slopes are",
+        "in the model's scaled-distance units except the last column."))
+```
+
+**Interpretation.** The estimated random-slope SD collapses to the boundary
+(singular fit) in all three fits, so singularity by itself does not
+distinguish the good fits from the bad one. What differs is the residual SD:
+about 0.10 log units on the window, 0.36 with the zero bins removed, and
+about 3.1 on the all-bins fit. When the random-slope variance is estimated as
+zero, the standard error of a group's slope is driven by the residual
+variance, so it inflates with the residual SD. On the all-bins fit the model's
+slope SE is about 2.4e-6 per bp, more than ten times the two-stage SE of the
+group mean slope (about 1e-7 to 2e-7), and the test has no power.
+
+Why does the model do this? The zero bins are a *shared* deterministic
+structure: every sample has them at the same positions, so they push every
+sample's OLS slope by nearly the same amount (small between-sample spread in
+slope), while the mixed model counts them as independent bin-level noise (very
+large residual variance). The two-stage test sees only the per-sample slopes,
+so the shared structure cancels in the group comparison and it rejects.
+
+We read this as a limitation of applying the primary model to data with
+structural zeros, not as a contradiction of the simulation findings: the
+Tier 2 simulations contain no sample-invariant zero bins.
+
+The package now responds in two ways. The test functions warn when bins below
+5% of the sample median enter a fit, and `filter_low_coverage_bins()` removes
+them. As the "zero bins out" rows of the tables above and the threshold table
+in Step 7 show, after filtering the mixed model and the two-stage test agree
+on the all-bins fit again (LMM F about 105; both p far below 0.001), and the
+mixed model's residual SD drops from about 3.1 to about 0.36. The remaining
+singular fit is unchanged: it is present on the windowed fit too and does not
+by itself affect the test.
+
+# Summary of what we can and cannot say
+
+**Recovered**
+
+- Fig 3D curves.
+- Fig 3E slope values, to within the legibility of the figure, with
+  definition 2 and an all-bins fit.
+- The Fig 3E significance pattern (five of six pairs significant, WT DMSO vs
+  F412V DMSO not).
+
+**Inferred, not confirmed**
+
+- That the original used an all-bins fit and `epsilon = 1e-5` (the match to
+  the read-off values is strong but based on a blurry raster).
+- The permutation statistic and the number of permutations.
+
+**Not recovered / does not follow**
+
+- The `*` vs `**` labelling in Fig 3E.
+- A claim that the published slope magnitudes measure replication decay:
+  they are dominated by structural zero bins.
+
+**Recommendations for the case study in the paper**
+
+1. Report the windowed (0 to 50 kb) fit as the primary analysis. It matches
+   Fig 3D, avoids the zero-bin leverage, and all package tests agree on it.
+2. Report the all-bins fit as "the original analysis, reproduced", with the
+   zero-bin caveat.
+3. Report the all-bins disagreement between the mixed model and the
+   two-stage test as a worked example of when the recommendation table's
+   "approximately equivalent" statement needs a stated condition (structural
+   near-zero bins), and show that the package's warning and
+   `filter_low_coverage_bins()` restore the agreement.
+4. If the all-bins fit is shown, show it filtered. The filtered all-bins
+   slopes are close to the windowed ones; the unfiltered ones are not
+   interpretable as decay rates.
+
+# Reproducibility
+
+The standalone script `run_case_study.R` in this directory regenerates the
+per-definition tables and figures under `results/`. Session information:
+
+```{r session}
+sessionInfo()
+```

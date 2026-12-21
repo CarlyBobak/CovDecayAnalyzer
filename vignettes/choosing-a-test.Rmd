@@ -1,0 +1,199 @@
+---
+title: "4. Choosing a test"
+author:
+  - name: Carly Bobak
+    affiliation: Dartmouth College
+package: CovDecayAnalyzer
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{4. Choosing a test}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center"
+)
+```
+
+```{r load-package, message = FALSE}
+library(CovDecayAnalyzer)
+```
+
+# Three functions, one question
+
+The package exports three functions that all answer "do the groups differ in
+decay rate?", and they can disagree. This vignette shows them disagreeing on
+the shipped example data, explains why, and says which to use.
+
+| Function | What it does | Default |
+|:---|:---|:---|
+| `test_decay_slopes()` | One mixed model over all bins, Kenward-Roger F | **the one to use** |
+| `test_decay_slopes_two_stage()` | A slope per sample, then a *t* test or ANOVA | `variant = "pooled"` |
+| `test_decay_slopes_kw()` | A slope per sample, then Kruskal-Wallis | `variant = "chisq_ungated"` |
+
+The mixed model is the default recommendation for one reason: its error rate
+has been measured. Across the simulation study behind the package it held
+its nominal level in every global-null cell tested. The alternatives are
+provided because they are what the literature has used, and because there
+are designs where they are the better choice.
+
+# They disagree on the shipped data
+
+```{r setup-data}
+extdata_dir <- system.file("extdata", package = "CovDecayAnalyzer")
+meta <- read.csv(
+    file.path(extdata_dir, "sample_metadata.csv"),
+    stringsAsFactors = FALSE
+)
+meta$coverage_file <- breseq_coverage_paths(meta$sample, extdata_dir)
+
+combined <- load_all_samples(
+    sample_metadata = meta, bin_size = 100, genome_length = 2000
+)
+```
+
+Four samples, two groups, and a six-fold difference in decay rate built into
+the simulation. The effect is real and large by construction. Here is what
+each test makes of it:
+
+```{r compare}
+p_lmm <- suppressWarnings(
+    test_decay_slopes(combined, anchor_position = 1000)
+)$p_value
+
+p_two <- vapply(c("pooled", "welch"), function(v) {
+    test_decay_slopes_two_stage(
+        combined, anchor_position = 1000, variant = v
+    )$p_value
+}, numeric(1))
+
+p_kw <- vapply(c("chisq_ungated", "chisq_gated", "perm_gated"), function(v) {
+    test_decay_slopes_kw(
+        combined, anchor_position = 1000, variant = v, seed = 1
+    )$p_value
+}, numeric(1))
+
+data.frame(
+    test = c("test_decay_slopes", paste0("two_stage: ", names(p_two)),
+             paste0("kw: ", names(p_kw))),
+    p_value = signif(c(p_lmm, p_two, p_kw), 4),
+    rejects = c(p_lmm, p_two, p_kw) < 0.05
+)
+```
+
+The mixed model and both two-stage variants reject decisively. **No
+Kruskal-Wallis variant rejects**, on data where the effect is six-fold and
+was put there deliberately.
+
+# Why the rank-based test fails here
+
+Not because the effect is small. Because four samples do not supply enough
+distinct rank orderings.
+
+With two groups of two, there are only `choose(4, 2) = 6` ways to split four
+samples into two labelled groups. The most extreme split, where every sample
+in one group ranks below every sample in the other, has two-sided
+probability
+
+```{r floor}
+2 / choose(4, 2)
+```
+
+That is the **smallest p-value the exact test can ever return** at this
+design, and it is above 0.05. The `perm_gated` variant reports exactly it:
+
+```{r perm}
+test_decay_slopes_kw(
+    combined, anchor_position = 1000, variant = "perm_gated", seed = 1
+)$p_value
+```
+
+No amount of signal changes this. The test is incapable of rejecting at
+`n = 2` per group, whatever the data look like. The chi-square variants
+(`chisq_ungated`, `chisq_gated`) sidestep the floor by using an asymptotic
+approximation, which is why they return 0.12 rather than 0.33, but that
+approximation is not trustworthy at four samples either: the simulation
+study finds `chisq_ungated` anticonservative at the smallest designs.
+
+This matters beyond the example. Published coverage-decay analyses have used
+rank-based comparisons of per-sample slopes at exactly these sample sizes.
+
+# Which to use
+
+**Use `test_decay_slopes()` unless you have a specific reason not to.** It
+is the only one of the three whose calibration has been measured across the
+range of designs and perturbations the package documents, and it is the test
+the sample size calculator plans for.
+
+**Consider `test_decay_slopes_two_stage()` when:**
+
+- The mixed model reports a singular fit you cannot resolve. The two-stage
+  test fits a slope per sample independently and has no random-effects
+  structure to collapse.
+- Your data has a coverage profile shared across all samples, the same bumps
+  and dips at the same genomic positions from mappability or sequence
+  composition. The mixed model counts that shared profile as residual noise
+  and is conservative; a test on per-sample slopes differences cancels it and
+  can be more powerful. Checking for this is worth the ten minutes.
+- You want a result that is easy to explain to someone who does not work
+  with mixed models.
+
+Use `variant = "welch"` when group variances clearly differ, `"pooled"`
+otherwise.
+
+**Consider `test_decay_slopes_kw()` when:**
+
+- You have enough samples for ranks to carry information. At `n = 2` per
+  group it cannot reject; `n = 5` or more per group is where it starts being
+  a real test.
+- You need a procedure that makes no distributional assumption, for example
+  because a reviewer asked for one, or to reproduce a published analysis
+  that used one.
+
+If you report it at small `n`, report which variant you used. They are not
+interchangeable: `perm_gated` is exact and conservative, `chisq_ungated` is
+asymptotic and can be anticonservative.
+
+# What they share, and what they do not
+
+All three take the same `combined` table, the same `anchor_position`, and
+the same optional `window`, so switching is a one-word edit. All three
+return per-group slopes and an object with a `p_value`.
+
+They differ in what they model. `test_decay_slopes()` uses every bin in
+every sample, so a sample whose slope is precisely estimated counts for more
+than one whose slope is noisy. The other two reduce each sample to a single
+number first, which throws that information away but makes the second stage
+simple and transparent.
+
+```{r slopes}
+fit_decay_slopes(combined, anchor_position = 1000)
+```
+
+Those four numbers are the entire input to the two-stage and Kruskal-Wallis
+tests. The mixed model sees all `r nrow(combined)` rows.
+
+# Where the evidence comes from
+
+The recommendations above are not preferences. They come from a simulation
+study of the four procedures across null and alternative designs, reported
+in the package's methods paper and reproducible from the `simulations/`
+directory of the source repository. For the specification of each test, see
+`vignette("null-distribution", package = "CovDecayAnalyzer")`.
+
+# Session info
+
+```{r session-info}
+sessionInfo()
+```

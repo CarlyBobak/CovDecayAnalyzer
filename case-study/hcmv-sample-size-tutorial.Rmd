@@ -1,0 +1,560 @@
+---
+title: "Planning sample sizes from the HCMV case study"
+subtitle: "A power check on real data, and a grid of required replicates over realistic effect sizes"
+author: "Carly Bobak"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    code_folding: show
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    message  = FALSE,
+    warning  = FALSE,
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center",
+    dpi = 120
+)
+```
+
+# Purpose
+
+`CovDecayAnalyzer` includes a sample size calculator for its primary test, the
+mixed-model F test of whether decay slopes differ between groups
+(`test_decay_slopes()`). This notebook uses the real HCMV case-study data
+(20 samples, WT and F412V virus, DMSO and ganciclovir) to do three things:
+
+1. **Get the calculator's inputs from a pilot.** The calculator needs the
+   between-sample slope SD (`tau`), the within-sample residual SD (`sigma`), and
+   the bin design. We estimate them from the case-study data and show why the
+   obvious alternative (the spread of the per-sample slopes) is not the right
+   input for the mixed model.
+2. **Run a power check on real data.** We compare the predicted power from
+   `calc_power()` with the rejection rate of `test_decay_slopes()` on random subsets of
+   the real replicates (2, 3 and 4 samples per group out of the 5 available).
+3. **Plan a new experiment.** We compute the samples per group required for
+   80% and 90% power over a grid of realistic effect sizes and numbers of
+   groups, and plot it.
+
+You need the case-study data in `hcmv_case_study_data/` (see `README.md` in
+this folder). The notebook loads the development tree of the package from the
+parent directory; if you have a current release installed, replace the
+`load_all()` call with `library(CovDecayAnalyzer)`.
+
+**If you do not have that data**, the calculator is documented on data that
+ships with the package in
+`vignette("sample-size", package = "CovDecayAnalyzer")`. That vignette
+covers the same functions and the same reasoning; this notebook adds a
+check of the predicted power against real replicates, which needs real
+replicates. The notebook was drafted with Claude Code and reviewed by the
+author.
+
+# Setup
+
+```{r libs}
+library(data.table)
+library(ggplot2)
+library(knitr)
+
+suppressMessages(devtools::load_all(normalizePath(".."), quiet = TRUE))
+
+grp_levels <- c("WT_DMSO", "WT_GCV", "F412V_DMSO", "F412V_GCV")
+## Okabe-Ito palette (colorblind safe): black, orange, sky blue, bluish green,
+## yellow, blue, vermillion, reddish purple, grey.
+okabe <- unname(palette.colors(9, "Okabe-Ito"))
+
+## Display helpers: scientific notation for tiny numbers, ">50" for "not
+## reached within 50 samples per group".
+sci <- function(x, d = 2) formatC(x, format = "e", digits = d)
+fmt_n <- function(x) ifelse(is.na(x), ">50", as.character(x))
+```
+
+## The pilot data
+
+We load the twenty samples with `load_all_samples()` exactly as in the
+case-study notebook (`hcmv-case-study-recovery.Rmd`): 1 kb bins, median
+normalization, anchor at oriLyt (140,000 bp).
+
+```{r load}
+data_dir <- normalizePath("hcmv_case_study_data")
+manifest <- read.csv(file.path(data_dir, "manifest", "sample_manifest.csv"),
+    stringsAsFactors = FALSE)
+anchor <- unique(manifest$anchor_position)
+glen   <- unique(manifest$genome_length)
+bin_size <- 1000L
+win <- 50000   # analyse oriLyt +/- 50 kb, as in Fig 3D of the manuscript
+
+meta <- data.frame(sample = manifest$sample_id, group = manifest$group,
+    coverage_file = file.path(data_dir, manifest$coverage_file),
+    stringsAsFactors = FALSE)
+combined <- CovDecayAnalyzer::load_all_samples(meta, bin_size = bin_size,
+    genome_length = glen)
+combined$group <- factor(combined$group, levels = grp_levels)
+combined <- CovDecayAnalyzer::add_distance_from_anchor(combined, anchor,
+    genome_length = glen)
+w <- combined[combined$distance_from_anchor <= win, ]
+c(samples = length(unique(w$sample)),
+    bins_per_sample = length(unique(w$bin)),
+    min_norm_cov_in_window = round(min(w$norm_cov), 2))
+```
+
+We plan everything on the **0 to 50 kb window**. That is the analysis that
+matches Figure 3D, and it contains no near-zero coverage bins (the
+case-study notebook shows why the all-bins fit does not behave). With 1 kb
+bins the window gives 100 bins per sample, comfortably above the 40 bins at
+which the calculator's power surface is well characterized.
+
+# Step 1: the calculator's inputs from a pilot
+
+The calculator works in terms of `tau_eff`, the standard deviation of a single
+sample's estimated slope:
+
+$$\tau_{\mathrm{eff}} = \sqrt{\tau^2 + \sigma^2 / S_{xx}},$$
+
+where $\tau$ is the between-sample slope SD, $\sigma$ the within-sample
+residual SD, and $S_{xx}$ the sum of squared deviations of the bin distances
+from their mean (it depends only on the bin design). `compute_tau_eff()`
+computes it. The standardized effect that `calc_sample_size()` takes is
+`Delta / tau_eff`, where `Delta` is the slope difference to detect.
+
+Both come from the fitted mixed model, and `test_decay_slopes()` reports
+them on the returned object in the units the calculator wants: `tau_slope`
+is the between-sample slope SD per base pair, `sigma_resid` the residual SD.
+
+```{r pilot-lmm}
+pilot <- CovDecayAnalyzer::test_decay_slopes(combined, anchor_position = anchor,
+    window = win)
+tau_hat   <- pilot$tau_slope
+sigma_hat <- pilot$sigma_resid
+
+tau_eff <- CovDecayAnalyzer::compute_tau_eff(tau = tau_hat, sigma = sigma_hat,
+    bin_size = bin_size, genome_length = glen, anchor = anchor, window = win)
+data.frame(tau_per_bp = tau_hat, sigma = sigma_hat, tau_eff_per_bp = tau_eff,
+    singular_fit = pilot$singular)
+```
+
+If `tau_slope` comes back at or near zero, the fit found no between-sample
+variation in decay rate to speak of and `tau_eff` is carried almost entirely
+by the residual term $\sigma / \sqrt{S_{xx}}$. Exactly zero is allowed:
+`compute_tau_eff()` takes it, says so in a message, and returns
+$\sigma / \sqrt{S_{xx}}$. Plan above the number it gives you, because a
+pilot that did not detect between-sample variation has not shown there is
+none.
+
+## Why the model-based `tau_eff` and not the spread of the slopes
+
+A natural shortcut is to take `tau_eff` directly as the SD of the per-sample
+OLS slopes within groups, since that is its definition. On this data that
+gives a number about half as large:
+
+```{r slopes-sd}
+slopes <- as.data.frame(CovDecayAnalyzer::fit_decay_slopes(combined,
+    anchor_position = anchor, window = win))
+slopes$group <- factor(slopes$group, levels = grp_levels)
+tau_eff_slopes <- sqrt(mean(tapply(slopes$slope, slopes$group, var)))
+kable(data.frame(
+    source = c("model-based: compute_tau_eff(tau, sigma, ...)",
+        "empirical: pooled within-group SD of per-sample slopes"),
+    tau_eff_per_bp = sci(c(tau_eff, tau_eff_slopes))))
+```
+
+The two differ because most of the within-sample residual variance is **not
+independent bin-level noise**. Fit each sample's line, take the residuals, and
+split each group's residuals into the part that is common to all five
+replicates (the average residual profile along the genome) and the part
+specific to each sample:
+
+```{r shared}
+w$res <- NA_real_
+for (sm in unique(w$sample)) {
+    i <- w$sample == sm
+    w$res[i] <- resid(lm(log_norm_cov ~ distance_from_anchor, data = w[i, ]))
+}
+shared_tab <- do.call(rbind, lapply(grp_levels, function(g) {
+    dg <- w[w$group == g, ]
+    mat <- tapply(dg$res, list(dg$bin, dg$sample), mean)
+    n <- ncol(mat)
+    shared <- rowMeans(mat)
+    unique_part <- sweep(mat, 1, shared)
+    data.frame(group = g, residual_SD = sd(dg$res),
+        shared_profile_SD = sd(shared),
+        sample_specific_SD = sqrt(sum(unique_part^2) / (nrow(mat) * (n - 1))))
+}))
+kable(shared_tab, digits = 3,
+    caption = paste("Residual SD of per-sample line fits (0 to 50 kb), split",
+        "into the profile shared by all replicates in a group and the",
+        "remainder specific to each sample."))
+```
+
+```{r sxx-check}
+d_one <- w$distance_from_anchor[w$sample == w$sample[1]]
+sxx <- sum((d_one - mean(d_one))^2)
+sig_unique <- sqrt(mean(shared_tab$sample_specific_SD^2))
+## Slope SE implied by the *sample-specific* noise alone, and by the full
+## residual SD that the mixed model uses
+c(from_sample_specific_noise = sig_unique / sqrt(sxx),
+    from_full_residual_SD = sigma_hat / sqrt(sxx),
+    observed_slope_SD = tau_eff_slopes)
+```
+
+Most of the residual variance is a coverage profile shared by every replicate
+(the same bumps and dips at the same genomic positions, presumably
+sequence-composition and mappability effects). A slope *difference between
+samples* cancels that shared profile, which is why the observed slope SD is
+small. But the mixed model has no term for it: it counts the shared profile
+as independent bin-level residual noise (with the random-slope variance at the
+boundary it has nowhere else to put it), so its uncertainty about a group's
+slope is governed by the full residual SD. We can verify this against the
+fitted model:
+
+```{r lmm-se}
+n_per_group <- 5
+c(LMM_slope_SE = pilot$group_slopes$SE[1],
+    tau_eff_model_over_sqrt_n = tau_eff / sqrt(n_per_group),
+    tau_eff_slopes_over_sqrt_n = tau_eff_slopes / sqrt(n_per_group))
+```
+
+The mixed model's standard error for a group slope matches the model-based
+`tau_eff / sqrt(n)`, not the one implied by the spread of the slopes. The
+calculator was fit to the power of the mixed-model test, so **the model-based
+`tau_eff` is the right planning input for `test_decay_slopes()`**. The tests
+that operate on per-sample slopes (`test_decay_slopes_two_stage()` and the
+Kruskal-Wallis variants) do see the smaller spread, which is one reason the
+two-stage test can be more powerful than the mixed model on data like these.
+The calculator does not model them, and the rest of this notebook plans for the
+primary test.
+
+# Step 2: the effects we observed
+
+The effects we can estimate from the pilot are the differences between group
+mean slopes (0 to 50 kb window, per bp). The first three are real
+treatment contrasts; the last is a contrast between the two untreated viruses,
+which the manuscript treats as no difference.
+
+```{r contrasts}
+gm <- tapply(slopes$slope, slopes$group, mean)
+contrasts <- data.frame(
+    contrast = c("WT: GCV vs DMSO", "F412V: GCV vs DMSO",
+        "GCV: WT vs F412V", "DMSO: WT vs F412V (null)"),
+    g1 = c("WT_DMSO", "F412V_DMSO", "F412V_GCV", "WT_DMSO"),
+    g2 = c("WT_GCV", "F412V_GCV", "WT_GCV", "F412V_DMSO"),
+    stringsAsFactors = FALSE)
+contrasts$Delta <- abs(gm[contrasts$g1] - gm[contrasts$g2])
+contrasts$std_effect <- contrasts$Delta / tau_eff
+kable(data.frame(contrast = contrasts$contrast,
+        `Delta (x 1e-6 per bp)` = round(contrasts$Delta * 1e6, 2),
+        `Delta / tau_eff` = round(contrasts$std_effect, 2),
+        check.names = FALSE),
+    caption = paste("Observed slope differences and the standardized",
+        "effect Delta / tau_eff used by the calculator."))
+```
+
+`std_effect` is the quantity `calc_sample_size()` takes. The calculator's power
+surface was fit for standardized effects from about 0.02 to 16, so the WT
+GCV effect (about 16) is at the edge of that range and the others are inside.
+
+# Step 3: a power check against the real replicates
+
+`calc_sample_size()` returns a sample size, not a power. Its counterpart
+`calc_power()` returns the predicted power at a given number of samples per
+group, from the same noncentral-F model. The two are inverses:
+`calc_sample_size()` must return the first `n` at which `calc_power()` reaches
+the target, which we check before relying on either.
+
+```{r power-fn}
+## Two groups throughout this notebook's power check.
+predicted_power <- function(std_effect, n)
+    CovDecayAnalyzer::calc_power(std_effect, n, G = 2)
+
+chk <- do.call(rbind, lapply(c(0.5, 1, 2, 4, 8), function(x) {
+    n80 <- suppressWarnings(CovDecayAnalyzer::calc_sample_size(x, G = 2,
+        target_power = 0.8))
+    data.frame(std_effect = x, n_for_80pct = fmt_n(n80),
+        power_at_n = if (is.na(n80)) NA else predicted_power(x, n80),
+        power_at_n_minus_1 = if (is.na(n80) || n80 < 3) NA else
+            predicted_power(x, n80 - 1))
+}))
+kable(chk, digits = 3, caption = paste("Consistency of predicted power with",
+    "calc_sample_size(): power reaches 0.80 at n and not at n - 1."))
+```
+
+Now the check against data. We have five replicates per group, so we can draw
+random subsets of `n` = 2, 3 or 4 samples from each of two groups, run the real
+`test_decay_slopes()` on each subset, and record how often it rejects at
+`alpha` = 0.05. For comparison we use the predicted power at the observed
+standardized effect. Two cautions: the subsets are drawn from the same five
+replicates, so they overlap and are not independent draws, and the "true"
+effect is taken to be the observed one. This is a sanity check of the
+calculator against a real data set, not a calibration study.
+
+```{r subsample, cache = TRUE}
+set.seed(2026)
+subsample_reject <- function(g1, g2, n, max_sets = 50) {
+    s1 <- manifest$sample_id[manifest$group == g1]
+    s2 <- manifest$sample_id[manifest$group == g2]
+    c1 <- combn(s1, n, simplify = FALSE)
+    c2 <- combn(s2, n, simplify = FALSE)
+    grid <- expand.grid(i = seq_along(c1), j = seq_along(c2))
+    if (nrow(grid) > max_sets) grid <- grid[sample(nrow(grid), max_sets), ]
+    p <- vapply(seq_len(nrow(grid)), function(k) {
+        d <- combined[combined$sample %in%
+            c(c1[[grid$i[k]]], c2[[grid$j[k]]]), ]
+        suppressWarnings(CovDecayAnalyzer::test_decay_slopes(d,
+            anchor_position = anchor, window = win)$p_value)
+    }, numeric(1))
+    data.frame(g1 = g1, g2 = g2, n = n, subsets = nrow(grid),
+        rejection_rate = mean(p < 0.05))
+}
+emp <- do.call(rbind, lapply(seq_len(nrow(contrasts)), function(r) {
+    do.call(rbind, lapply(2:4, function(n)
+        cbind(contrast = contrasts$contrast[r],
+            subsample_reject(contrasts$g1[r], contrasts$g2[r], n))))
+}))
+```
+
+```{r power-table}
+emp <- merge(emp, contrasts[, c("contrast", "std_effect")], by = "contrast")
+emp$predicted_power <- predicted_power(emp$std_effect, emp$n)
+emp$contrast <- factor(emp$contrast, levels = contrasts$contrast)
+emp <- emp[order(emp$contrast, emp$n), ]
+emp$std_effect <- round(emp$std_effect, 2)
+kable(emp[, c("contrast", "n", "subsets", "std_effect", "predicted_power",
+        "rejection_rate")], digits = 3, row.names = FALSE,
+    caption = paste("Predicted power vs rejection rate of test_decay_slopes()",
+        "on random subsets of the real replicates (n samples per group)."))
+```
+
+```{r fig-power, fig.height = 4.6}
+curve <- do.call(rbind, lapply(seq_len(nrow(contrasts)), function(r)
+    data.frame(contrast = contrasts$contrast[r], n = 2:8,
+        power = predicted_power(contrasts$std_effect[r], 2:8))))
+curve$contrast <- factor(curve$contrast, levels = contrasts$contrast)
+cols <- setNames(okabe[c(4, 7, 6, 8)], contrasts$contrast)
+ggplot() +
+    geom_line(data = curve, aes(n, power, colour = contrast), linewidth = 0.9) +
+    geom_point(data = curve, aes(n, power, colour = contrast), size = 1.6) +
+    geom_point(data = emp, aes(n, rejection_rate, colour = contrast),
+        size = 2.6, shape = 17) +
+    geom_hline(yintercept = c(0.05, 0.8), linetype = 3) +
+    scale_colour_manual(values = cols) +
+    scale_x_continuous(breaks = 2:8) +
+    labs(x = "Samples per group", y = "Power / rejection rate",
+        colour = NULL,
+        title = "Predicted power (lines, circles) vs real-data subsets (triangles)",
+        subtitle = paste("Dotted lines: 0.05 and 0.80. The two large-effect",
+            "contrasts overlap at 1.0.")) +
+    theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+```
+
+**Interpretation.**
+
+- *The predicted-power function and `calc_sample_size()` agree*: for each
+  standardized effect, power first reaches 0.80 at the returned `n` and not at
+  `n - 1` (for an effect of 4, power is 0.94 at 3 samples per group and 0.53 at
+  2).
+- *Large effects are detected at any replicate number.* The WT GCV vs DMSO
+  contrast (standardized effect 16) and the WT vs F412V contrast under GCV
+  (11.5) have predicted power of about 1 at 2, 3 and 4 samples per group, and
+  every real-data subset rejected.
+- *The partial-protection effect is the informative case.* For F412V GCV vs
+  DMSO (standardized effect 4.2) the calculator predicts power 0.56 with 2
+  samples per group, 0.96 with 3 and 0.998 with 4. The real subsets rejected in
+  72% of draws at n = 2 and in all draws at n = 3 and 4. So the calculator
+  was somewhat conservative at n = 2 on this data set and agreed at n >= 3.
+  With only 50 overlapping subsets per cell, a gap of this size at n = 2 is
+  suggestive, not conclusive.
+- *The null contrast* (WT vs F412V under DMSO, standardized effect 0.3) is
+  predicted to reject at about the nominal 5 to 7%. In 125 real-data subsets it
+  never rejected. That is consistent with a test that is calibrated or slightly
+  conservative on these data, but five replicates and heavily overlapping
+  subsets cannot establish calibration; the simulation study does that.
+- At the experiment's actual design (5 samples per group) every real
+  contrast was powered above 99%. The observed effects were far from marginal.
+
+# Step 4: sample sizes over a grid of realistic effects
+
+For planning a new experiment we want the samples per group needed across the
+range of effects that could matter. We express the effect as the slope
+difference `Delta` (per bp), from a subtle effect (5 x 10^-7, about 5% of the
+WT GCV effect) to the full WT GCV effect (1.1 x 10^-5), for two, three and four
+groups (one group differing from the shared reference slope, the pattern the
+calculator models) and for 80% and 90% power. The pilot variance is the
+model-based one from Step 1, with the same 1 kb bin design and 0 to 50 kb
+window.
+
+```{r grid}
+delta_grid <- c(0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 11) * 1e-6
+grid <- expand.grid(Delta = delta_grid, G = 2:4, power = c(0.8, 0.9))
+grid$std_effect <- grid$Delta / tau_eff
+grid$n_per_group <- mapply(function(D, G, pw)
+    suppressWarnings(CovDecayAnalyzer::calc_sample_size_from_params(
+        tau = tau_hat, sigma = sigma_hat, Delta = D, G = G,
+        bin_size = bin_size, genome_length = glen, anchor = anchor,
+        window = win, target_power = pw, max_n = 50L)),
+    grid$Delta, grid$G, grid$power)
+## Identical to calc_sample_size(std_effect, ...) by construction:
+stopifnot(identical(grid$n_per_group[1],
+    suppressWarnings(CovDecayAnalyzer::calc_sample_size(grid$std_effect[1],
+        grid$G[1], grid$power[1], max_n = 50L))))
+```
+
+```{r grid-table}
+tab <- function(pw) {
+    t <- subset(grid, power == pw)
+    t <- reshape(t[, c("Delta", "std_effect", "G", "n_per_group")],
+        idvar = c("Delta", "std_effect"), timevar = "G",
+        v.names = "n_per_group", direction = "wide")
+    out <- data.frame(`Delta (x 1e-6 per bp)` = t$Delta * 1e6,
+        `Delta / tau_eff` = round(t$std_effect, 2),
+        `G = 2` = fmt_n(t$n_per_group.2), `G = 3` = fmt_n(t$n_per_group.3),
+        `G = 4` = fmt_n(t$n_per_group.4), check.names = FALSE)
+    out
+}
+kable(tab(0.8), row.names = FALSE,
+    caption = "Samples per group for 80% power (alpha = 0.05).")
+kable(tab(0.9), row.names = FALSE,
+    caption = "Samples per group for 90% power (alpha = 0.05).")
+```
+
+```{r fig-grid, fig.width = 8, fig.height = 4.8}
+grid$G_lab <- factor(paste(grid$G, "groups"))
+grid$power_lab <- factor(sprintf("%.0f%% power", 100 * grid$power))
+obs <- data.frame(
+    Delta = contrasts$Delta[1:3],
+    lab = c("WT GCV vs DMSO", "F412V GCV vs DMSO", "GCV: WT vs F412V"))
+ggplot(grid, aes(Delta * 1e6, n_per_group, colour = G_lab)) +
+    geom_vline(data = obs, aes(xintercept = Delta * 1e6),
+        linetype = 2, colour = "grey45") +
+    geom_text(data = obs, aes(x = Delta * 1e6, y = 48, label = lab),
+        inherit.aes = FALSE, angle = 90, vjust = -0.4, hjust = 1, size = 3,
+        colour = "grey30") +
+    geom_line(linewidth = 0.9) + geom_point(size = 1.8) +
+    facet_wrap(~ power_lab) +
+    scale_x_log10(breaks = c(0.5, 1, 2, 5, 10)) +
+    scale_y_continuous(breaks = c(2, 5, 10, 20, 30, 40, 50), limits = c(2, 50)) +
+    scale_colour_manual(values = okabe[c(6, 7, 4)]) +
+    labs(x = expression("Slope difference to detect, " * Delta *
+            " (x 10"^-6 * " per bp)"),
+        y = "Samples per group required", colour = NULL,
+        title = "Samples per group by effect size",
+        subtitle = paste("Model-based tau_eff from the HCMV pilot;",
+            "dashed lines mark the effects observed in the case study")) +
+    theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+```
+
+**Interpretation.**
+
+- *Required samples depend steeply on the effect size.* For two groups at 80%
+  power, a slope difference of 3 x 10^-6 per bp (about the F412V partial
+  protection effect, and a quarter of the WT GCV effect) needs 3 samples per
+  group; 1.5 x 10^-6 needs 5; 1 x 10^-6 needs 10; 7.5 x 10^-7 needs 16; and
+  5 x 10^-7 (about 5% of the WT GCV effect) needs 34. Halving a small effect
+  roughly triples the requirement, because power depends on the *square* of
+  `Delta / tau_eff`.
+- *Effects of 5 x 10^-6 or more need only 2 samples per group* at 80% power
+  (6 x 10^-6 at 90%; 2 is the smallest value the calculator returns, and power at 2 can exceed
+  the target). The full WT GCV effect and the WT vs F412V contrast under GCV
+  fall in this range.
+- *90% power costs more at small effects, little at large ones.* At 5 x 10^-7
+  it is 45 per group rather than 34; at 3 x 10^-6 it is still 3.
+- *The number of groups matters little.* For one group differing from a
+  shared reference slope, going from two to four groups changes the requirement
+  by at most a few samples (for example 34, 32, 32 at the smallest effect),
+  because more groups also add denominator degrees of freedom.
+- *Range of validity.* The largest standardized effect on the grid, 15.4, is
+  inside the 0.02 to 16 range of the fitted surface; the smallest, 0.7, is too.
+  Windows with fewer than 40 bins would trigger the calculator's small-support
+  message; ours has 100.
+
+# Step 5: how much does the pilot variance matter?
+
+The grid above treats `tau_eff` from a 20-sample pilot as known. A new
+experiment may differ (a different sequencing run, depth or batch), and the
+shared coverage profile that drives `tau_eff` here is itself a property of
+this data set. To see how sensitive the plan is, we scale `tau_eff` by a
+factor and recompute the requirement for two groups at 80% power.
+
+```{r sens}
+mult <- c(0.5, 1, 1.5, 2)
+sens <- expand.grid(Delta = delta_grid, mult = mult)
+sens$n_per_group <- mapply(function(D, m)
+    suppressWarnings(CovDecayAnalyzer::calc_sample_size(
+        D / (m * tau_eff), G = 2, target_power = 0.8, max_n = 50L)),
+    sens$Delta, sens$mult)
+sens$mult_lab <- factor(sprintf("tau_eff x %.1f", sens$mult),
+    levels = sprintf("tau_eff x %.1f", mult))
+ggplot(sens, aes(Delta * 1e6, n_per_group, colour = mult_lab)) +
+    geom_line(linewidth = 0.9) + geom_point(size = 1.8) +
+    scale_x_log10(breaks = c(0.5, 1, 2, 5, 10)) +
+    scale_y_continuous(breaks = c(2, 5, 10, 20, 30, 40, 50), limits = c(2, 50)) +
+    scale_colour_manual(values = okabe[c(5, 6, 7, 8)]) +
+    labs(x = expression("Slope difference, " * Delta * " (x 10"^-6 *
+            " per bp)"),
+        y = "Samples per group (G = 2, 80% power)", colour = NULL,
+        title = "Sensitivity of the plan to the pilot variance",
+        subtitle = "Requirements above 50 per group are not shown") +
+    theme_minimal(base_size = 11) + theme(legend.position = "bottom")
+```
+
+```{r sens-table}
+st <- reshape(sens[, c("Delta", "mult", "n_per_group")], idvar = "Delta",
+    timevar = "mult", v.names = "n_per_group", direction = "wide")
+st_out <- data.frame(`Delta (x 1e-6 per bp)` = st$Delta * 1e6,
+    check.names = FALSE)
+for (m in mult) st_out[[paste0("tau_eff x ", m)]] <-
+    fmt_n(st[[paste0("n_per_group.", m)]])
+kable(st_out, row.names = FALSE,
+    caption = "Samples per group (G = 2, 80% power) as tau_eff is scaled.")
+```
+
+**Interpretation.** The plan scales almost linearly in `tau_eff`, but because
+the requirement grows with the square of the standardized effect, small effects
+are very sensitive to it. At 3 x 10^-6 per bp the requirement goes from 3 samples
+per group (observed variance) to 4 at 1.5 times the variance and 5 at twice
+the variance. At 1.5 x 10^-6 it goes from 5 to 10 and 16. At 5 x 10^-7 it
+goes from 34 to more than 50. Halving `tau_eff` (what one would get if the
+shared coverage profile could be removed, for example by a test that
+compares per-sample slopes) cuts the 1 x 10^-6 requirement from 10 to 4.
+
+# Summary
+
+- **Inputs.** For the primary mixed-model test, take `tau` and `sigma` from the
+  pilot's fitted model (`VarCorr()` and `sigma()`), and `bin_size`,
+  `genome_length`, `anchor` and `window` from the analysis design. On the HCMV
+  pilot this gives `tau_eff` of 7.1 x 10^-7 per bp, about twice the spread of
+  the per-sample slopes (3.5 x 10^-7), because the mixed model treats a
+  genome-wide coverage profile shared by all samples as residual noise.
+- **Check against real data.** The calculator's predicted power agreed with the
+  rejection rate of `test_decay_slopes()` on subsets of the real replicates at
+  3 or more samples per group and was somewhat conservative at 2.
+- **Plan.** With this pilot variance, effects of about 3 x 10^-6 per bp or
+  larger (a quarter of the WT GCV effect) need about 3 samples per group at
+  80% power; effects of 1 to 1.5 x 10^-6 need 5 to 10; effects of
+  5 x 10^-7 need dozens.
+
+**Caveats.**
+
+1. One pilot supplies the variance; the sensitivity plot shows how much
+   the plan moves if a new experiment is noisier.
+2. The calculator models one group differing from a shared reference slope. The
+   case study is a 2 x 2 design; the grid should be read for a single
+   pairwise contrast (G = 2) or one differing group among G.
+3. The pilot effects are estimates, and the power check treats the observed
+   effects as true. Planning for an effect at the observed value is optimistic
+   if the real effect is smaller.
+4. The calculator plans the mixed-model test. On data with a shared coverage
+   profile like this one, the two-stage test on per-sample slopes sees less
+   noise and would need fewer samples, but the calculator does not model it.
+
+# Reproducibility
+
+```{r session}
+sessionInfo()
+```

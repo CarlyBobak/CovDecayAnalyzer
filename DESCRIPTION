@@ -1,0 +1,54 @@
+Package: CovDecayAnalyzer
+Type: Package
+Title: Coverage Decay Analysis Around Viral Genome Anchor Positions
+Version: 0.1.0
+Authors@R: c(
+    person("Carly", "Bobak",
+           email = "Carly.A.Bobak@dartmouth.edu",
+           role = c("aut", "cre")),
+    person("Olivia", "Daigle", role = "aut",
+           comment = "Original coverage decay analysis pipeline"),
+    person("Noelle", "Kosarek", role = "aut",
+           comment = "Original coverage decay analysis pipeline"))
+Description: Tools for quantifying sequencing coverage decay around a
+    user-supplied anchor position on a linear reference genome, developed
+    for Human Cytomegalovirus (HCMV) analyses of coverage around the lytic
+    origin of replication (OriLyt) and at genome start and end positions.
+    Given per-base coverage output from breseq, the package bins and
+    median-normalizes coverage per sample and fits log-linear decay slopes
+    with distance from the anchor. The primary test is a linear mixed-effects
+    model with a Kenward-Roger F test of whether decay slopes differ between
+    groups. A random-anchor null distribution evaluates whether the effect at
+    the anchor is specific to that position. Pooled-variance and Welch
+    two-stage parametric tests and Kruskal-Wallis tests with Dunn's post-hoc
+    comparisons are provided as alternatives, and a sample size calculator
+    based on a fitted power surface supports study planning.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.3.0)
+Imports:
+    data.table,
+    tibble,
+    ggplot2,
+    stats,
+    utils,
+    graphics,
+    lme4,
+    lmerTest,
+    emmeans,
+    BiocParallel,
+    pbkrtest
+Suggests:
+    testthat (>= 3.0.0),
+    knitr,
+    rmarkdown,
+    BiocStyle,
+    qvalue
+biocViews: Coverage, Sequencing, Visualization, StatisticalMethod, Software
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Roxygen: list(markdown = TRUE)
+URL: https://github.com/CarlyBobak/CovDecayAnalyzer
+BugReports: https://github.com/CarlyBobak/CovDecayAnalyzer/issues
+Config/roxygen2/version: 8.1.1

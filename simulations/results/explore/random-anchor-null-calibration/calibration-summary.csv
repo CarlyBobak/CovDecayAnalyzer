@@ -1,0 +1,4 @@
+"test","rejections","R","rate","ci_lo","ci_hi","n_null_failed_total","fit_failure_rate","status_not_ok"
+"random-anchor empirical p <= 0.05",24,1000,0.024,0.0154363832335085,0.0355006385313592,0,0,0
+"anchor KR-F LMM p <= 0.05",49,1000,0.049,0.0364670591720478,0.0642660531401696,0,0,0
+"random-anchor empirical p <= 0.10",56,1000,0.056,0.0425755496866172,0.0721077462832528,0,0,0

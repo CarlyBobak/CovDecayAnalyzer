@@ -1,0 +1,47 @@
+.Rproj.user
+.Rhistory
+.RData
+Rplots.pdf
+.httr-oauth
+.DS_Store
+.quarto
+/doc/
+/Meta/
+CovDecayAnalyzer.Rproj
+.claude/
+logs/
+session-prompts/
+
+# Case study (case-study/): the notebook, run script and data manifest are
+# published; the data itself and anything regenerated from it are not.
+# See case-study/README.md for how to obtain the data.
+case-study/hcmv_case_study_data/*
+!case-study/hcmv_case_study_data/README.md
+!case-study/hcmv_case_study_data/manifest/
+case-study/*.tar.gz
+case-study/results/
+case-study/*.html
+case-study/*.pdf
+case-study/*_files/
+case-study/*_cache/
+
+# Archives anywhere in the repo. (No blanket *.coverage.tab rule: the package's
+# own example data in inst/extdata/ uses that name and must stay trackable.)
+*.tar.gz
+
+# Internal working files: kept locally, not published.
+# Default-private: every .md is ignored unless re-included below, so a new
+# memo or notes file stays local without anyone remembering to add a rule.
+*.md
+!README.md
+!**/README.md
+!NEWS.md
+!LICENSE.md
+/paper/
+/session-logs/
+
+# Simulation study (simulations/): published for reviewers, excluded from the
+# built package by .Rbuildignore. Per-replicate outputs are written locally and
+# never committed.
+simulations/results/**/raw/*.rds
+simulations/results/explore/**/*.rds

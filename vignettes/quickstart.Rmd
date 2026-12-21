@@ -1,0 +1,190 @@
+---
+title: "1. Quick start"
+author:
+  - name: Carly Bobak
+    affiliation: Dartmouth College
+package: CovDecayAnalyzer
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{1. Quick start}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center"
+)
+```
+
+# The question this package answers
+
+You have sequencing coverage for several samples in two or more groups, and
+a position on the reference genome that means something biologically: an
+origin of replication, a genome end, a feature boundary. Coverage falls off
+with distance from that position. **Does it fall off at a different rate in
+one group than another?**
+
+This vignette answers that question in five steps on data that ships with
+the package. It assumes nothing except that you can read a tab-delimited
+file. Everything else in the package exists to make this answer more
+trustworthy, and the other vignettes cover that; see
+Section \@ref(where-to-go-next).
+
+```{r load-package, message = FALSE}
+library(CovDecayAnalyzer)
+```
+
+# Step 1: describe your samples
+
+The package needs one row per sample, with three columns: `sample`, `group`,
+and `coverage_file`, the path to that sample's per-base coverage.
+
+The example data has four simulated samples in two groups. `A1` and `A2` are
+untreated (`WT-GCV`, meaning *without* ganciclovir); `B1` and `B2` are
+treated (`WT+GCV`, *with* ganciclovir) and were built to lose coverage six
+times faster with distance.
+
+```{r metadata}
+extdata_dir <- system.file("extdata", package = "CovDecayAnalyzer")
+
+meta <- read.csv(
+    file.path(extdata_dir, "sample_metadata.csv"),
+    stringsAsFactors = FALSE
+)
+meta$coverage_file <- breseq_coverage_paths(meta$sample, extdata_dir)
+meta[, c("sample", "group")]
+```
+
+`breseq_coverage_paths()` is a convenience for breseq's directory layout.
+If your files live anywhere else, assign `meta$coverage_file` yourself with
+a plain character vector of paths. Nothing downstream cares how the column
+was filled in.
+
+# Step 2: read and normalize
+
+```{r load}
+combined <- load_all_samples(
+    sample_metadata = meta,
+    bin_size        = 100,     # 100 bp bins suit this 2 kb toy genome
+    genome_length   = 2000
+)
+head(combined, 3)
+```
+
+One row per bin per sample. `load_all_samples()` has summed the coverage
+columns, averaged within bins, divided each sample by its own median, and
+taken logs. The `log_norm_cov` column is what gets modeled.
+
+**Choosing `bin_size`.** Use something that gives you at least 40 bins
+across the region you care about. For a 238 kb herpesvirus genome, 1000 bp
+(the default) gives 238. The toy genome here gives 20, which is small, and
+Section \@ref(step-5-sanity-check-the-result) returns to that.
+
+# Step 3: look at it
+
+Always look before you test.
+
+```{r plot}
+plot_coverage_decay(combined, anchor_position = 1000, window = 1000)
+```
+
+Two things to check. The curves should fall away from the anchor, and they
+should fall roughly in a straight line on this log scale, because that is
+what the test assumes. Here they do, and the treated group falls faster.
+
+# Step 4: run the test
+
+```{r test}
+res <- test_decay_slopes(combined, anchor_position = 1000)
+res
+```
+
+Read it top to bottom:
+
+- **`F(1, 2.00) = 121413.3, p = 8.236e-06`** is the answer. The groups
+  differ in decay rate.
+- **Per-group decay slopes** gives each group's rate in units of log
+  coverage per base pair. Here about `-5e-4` and `-3e-3`, a six-fold
+  difference, which is what the data was built with.
+- **Pairwise group contrasts** compares groups two at a time. With only two
+  groups it repeats the omnibus test; with three or more it tells you which
+  pairs differ.
+
+# Step 5: sanity check the result
+
+Notice the note in the output above:
+
+```
+Note: the between-sample slope SD is at its boundary of zero.
+```
+
+This is not an error. The model gives every sample its own decay rate and
+estimates how much those rates vary, a quantity the output calls
+`tau_slope`. Here it comes out at exactly zero.
+
+```{r singular}
+c(tau_slope = res$tau_slope, sigma_resid = res$sigma_resid)
+res$singular
+```
+
+The example data provokes this deliberately: every sample within a group was
+simulated with an identical decay rate, so there is genuinely no
+between-sample variation to find, and an estimate of zero is the right
+answer. On real data it means the same thing, with one caveat: failing to
+detect variation is not the same as showing there is none, which matters
+when you plan the next experiment. Read it as an upper bound near zero, and
+see `vignette("sample-size", package = "CovDecayAnalyzer")`, which takes
+`tau_slope` and `sigma_resid` as its inputs and handles a zero.
+
+The F test itself is unaffected. In simulation the test holds its nominal
+error rate at cells where this happens; see
+`vignette("choosing-a-test", package = "CovDecayAnalyzer")`.
+
+Two other things worth checking before you believe any result:
+
+```{r checks}
+# 1. Are there near-zero bins? On the log scale they dominate the fit.
+clean <- filter_low_coverage_bins(combined)
+c(bins_before = nrow(combined), bins_after = nrow(clean))
+
+# 2. Does each sample's own slope agree with its group?
+fit_decay_slopes(combined, anchor_position = 1000)
+```
+
+The first reports that nothing was removed, so this dataset has no
+near-zero-coverage problem. On real data it frequently does, and that is the
+single most common reason a decay test fails to reject when it should;
+`vignette("intro", package = "CovDecayAnalyzer")` works through a case.
+
+The second shows four per-sample slopes that cleanly separate by group. If
+one sample disagreed with the rest of its group, you would want to know that
+before reporting an F statistic.
+
+# Where to go next
+
+- `vignette("intro", package = "CovDecayAnalyzer")`: the same workflow at
+  full length, with the data checks that matter on real coverage, the
+  anchor-specificity test, and how to adapt everything to your own genome.
+- `vignette("sample-size", package = "CovDecayAnalyzer")`: how many samples
+  per group you need. Read this *before* running the experiment.
+- `vignette("choosing-a-test", package = "CovDecayAnalyzer")`: the package
+  offers three alternatives to the test used above. This explains when each
+  is the right choice.
+- `vignette("null-distribution", package = "CovDecayAnalyzer")`: the
+  statistical methods in full, for readers and reviewers who need them.
+
+# Session info
+
+```{r session-info}
+sessionInfo()
+```

@@ -1,0 +1,480 @@
+---
+title: "2. The full workflow"
+author:
+  - name: Carly Bobak
+    affiliation: Dartmouth College
+package: CovDecayAnalyzer
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{2. The full workflow}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center"
+)
+```
+
+```{r load-package, message = FALSE}
+library(CovDecayAnalyzer)
+```
+
+If you want the shortest path to a result, read
+`vignette("quickstart", package = "CovDecayAnalyzer")` first. This vignette
+covers the same workflow at full length and adds the parts that decide
+whether the result is worth reporting.
+
+# Overview
+
+## What the package does
+
+When a viral or bacterial population is sequenced while it is actively
+replicating, coverage is not uniform across the reference. Regions near an
+active origin accumulate extra copies and therefore extra reads; regions far
+from one are relatively underrepresented. The *rate* at which coverage falls
+off with distance from an origin, or from any other coordinate of interest,
+carries information about replication; the *difference* in that rate between
+conditions can reveal what a treatment did.
+
+Given per-base coverage on a linear reference, the package:
+
+1. Bins and median-normalizes coverage per sample, then takes logs.
+2. Fits log-linear decay slopes against distance from an anchor you supply.
+3. Compares slopes across groups with a linear mixed-effects model and a
+   Kenward-Roger small-sample F test.
+4. Asks whether any difference is specific to that anchor, by comparing it
+   against anchors drawn at random from the genome.
+
+## When it fits your question
+
+- **Comparative replication dynamics.** Does decay around an origin differ
+  between treated and untreated virus, wild-type and mutant, or one host
+  background and another?
+- **Coarse origin discovery.** Which of several candidate anchors gives the
+  strongest between-group signal?
+- **Genome ends.** Herpesviruses, phages and linear plasmids often behave
+  distinctively near their termini, and the anchor is yours to choose.
+
+Developed for Human Cytomegalovirus work around the lytic origin of
+replication, but nothing in the methods is HCMV-specific.
+
+## When to use something else
+
+- Your question is about coverage *at* features (peaks, binding sites, gene
+  bodies) rather than decay *from* an anchor. Use
+  `r BiocStyle::Biocpkg("csaw")`, or
+  `r BiocStyle::Biocpkg("DESeq2")`/`r BiocStyle::Biocpkg("edgeR")` on binned
+  counts.
+- You need per-base modeling. This package works on bins.
+- Your genome is circular and distances must wrap. Distance here is absolute
+  linear distance; circular topology is not supported.
+- You have one sample per group. The model needs a slope per sample, and the
+  small-sample correction targets roughly 2 to 5 samples per group. At the
+  bottom of that range expect singular fits
+  (Section \@ref(singular-fits-and-what-they-mean)).
+
+## Installation
+
+```r
+# install.packages("remotes")
+remotes::install_github("CarlyBobak/CovDecayAnalyzer")
+```
+
+# Getting data in
+
+## The file format
+
+Tab-delimited per-base coverage with these columns:
+
+| Column | Type | Description |
+|:---|:---|:---|
+| `position` | integer | 1-based reference coordinate |
+| `unique_top_cov` | numeric | Uniquely-mapped reads, top strand |
+| `unique_bot_cov` | numeric | Uniquely-mapped reads, bottom strand |
+| `redundant_top_cov` | numeric | Multi-mapped reads, top strand |
+| `redundant_bot_cov` | numeric | Multi-mapped reads, bottom strand |
+
+This is breseq's `Exported.coverage.tab` schema. Extra columns some breseq
+versions emit (`raw_redundant_top_cov`, `raw_redundant_bot_cov`, `e_value`)
+are accepted and ignored. Total coverage is the sum of the four
+strand-and-uniqueness columns. Coverage from another tool works fine once
+saved in this schema.
+
+## The example dataset
+
+Four synthetic samples ship in `inst/extdata/`. The genome is 2000 bp with
+an anchor at 1000. `A1` and `A2` (`WT-GCV`, meaning *without* drug) decay at
+`5e-4` per bp; `B1` and `B2` (`WT+GCV`, *with* drug) decay six times faster
+at `3e-3`. Both groups peak near coverage 500, so they differ only in rate.
+
+```{r metadata}
+extdata_dir <- system.file("extdata", package = "CovDecayAnalyzer")
+meta <- read.csv(
+    file.path(extdata_dir, "sample_metadata.csv"),
+    stringsAsFactors = FALSE
+)
+meta
+```
+
+## Pointing the loader at your files
+
+`load_all_samples()` reads paths from a `coverage_file` column. It assumes
+no on-disk layout, which is what makes it portable across tools. For breseq
+output, `breseq_coverage_paths()` builds the column:
+
+```{r build-paths-breseq}
+meta$coverage_file <- breseq_coverage_paths(
+    sample_names = meta$sample,
+    base_dir     = extdata_dir
+)
+```
+
+For anything else, fill it in yourself:
+
+```{r build-paths-generic, eval = FALSE}
+meta$coverage_file <- c(
+    "/data/exp1/sampleA_coverage.tab",
+    "/data/exp1/sampleB_coverage.tab",
+    "/data/exp2/sampleC_coverage.tab",
+    "/data/exp2/sampleD_coverage.tab"
+)
+```
+
+## Binning and normalization
+
+```{r load-samples}
+combined <- load_all_samples(
+    sample_metadata = meta,
+    bin_size        = 100,      # small bins for the 2 kb toy genome
+    genome_length   = 2000
+)
+combined
+```
+
+One row per bin per sample, with coverage aggregated to 100 bp windows,
+divided by each sample's own median, and logged. `log_norm_cov` is the
+modeled response.
+
+**Choosing `bin_size`** is the one preprocessing decision that matters.
+Smaller bins keep spatial detail and give the per-sample slopes more
+support; larger bins are smoother but average across local features. Aim for
+at least 40 bins across the region you will analyze, which is where the
+sample size calculator's surface is characterized. A 238 kb herpesvirus
+genome at the 1000 bp default gives 238; this toy genome at 100 bp gives 20,
+which is below that bar and would be worth revisiting on real data.
+
+Distances are added for you by the fitting functions, but
+`add_distance_from_anchor()` exposes the same calculation if you want the
+column directly, for a custom plot or your own model:
+
+```{r add-distance}
+with_dist <- add_distance_from_anchor(combined, 1000, genome_length = 2000)
+head(with_dist[, c("sample", "bin_mid", "distance_from_anchor")], 3)
+```
+
+# Looking before testing
+
+## Group curves
+
+```{r plot-coverage-decay}
+plot_coverage_decay(combined, anchor_position = 1000, window = 1000)
+```
+
+Two things to check. Do the curves fall away from the anchor, and do they
+fall in roughly a straight line on this log scale? The second is the
+log-linearity the test assumes. The loess overlay is there to make
+systematic curvature visible; strong departures mean the assumption is under
+strain and the slope is a poor summary.
+
+## One sample at a time
+
+```{r plot-sample}
+plot_sample(combined, "A1", anchor_position = 1000, window = 1000)
+```
+
+The dashed line is the least-squares fit on the same `log_norm_cov` response
+the formal test models. Use this to confirm an individual sample behaves
+like its group. `log_scale = FALSE` shows normalized coverage instead, where
+the decay curves and the straight line is only a rough guide.
+
+## Per-sample slopes
+
+```{r fit-slopes}
+slopes <- fit_decay_slopes(combined, anchor_position = 1000)
+slopes
+```
+
+```{r plot-slopes}
+plot_decay_slopes(slopes)
+```
+
+This is a diagnostic, not a test. Per-sample slopes discard how *precisely*
+each was estimated, which the mixed model keeps. Use the view to spot a
+sample that disagrees with its group, and to confirm the direction and rough
+size of the effect.
+
+# The group test
+
+## Running it
+
+```{r test-slopes}
+res <- test_decay_slopes(combined, anchor_position = 1000)
+res
+```
+
+## Reading the output
+
+The returned `decay_test` object carries:
+
+- `res$F_stat`, `res$df1`, `res$df2`, `res$p_value`: the Kenward-Roger F
+  test of the distance-by-group interaction. This is the headline answer.
+- `res$group_slopes`: per-group slopes with 95% confidence intervals, in log
+  coverage per base pair.
+- `res$pairwise`: Tukey-adjusted pairwise contrasts. With two groups this
+  repeats the omnibus test; with three or more it says which pairs differ.
+- `res$tau_slope`, `res$sigma_resid`: the two variance components, in the
+  units the sample size calculator wants. `tau_slope` is the between-sample
+  SD of the decay slope, per base pair; `sigma_resid` is the residual SD.
+- `res$singular`: whether the fit hit a boundary. See below.
+- `res$model`: the fitted `lmerModLmerTest` object, for your own diagnostics.
+- `res$distance_scale`, `res$distance_center`: the factor distance was
+  rescaled by internally, and the shift the random-effects term is centered
+  on, in base pairs. Needed only if you read variance components off
+  `res$model` yourself rather than using `tau_slope`.
+
+```{r pairwise}
+res$pairwise
+```
+
+## Singular fits, and what they mean
+
+The output above carries a note:
+
+```
+Note: the between-sample slope SD is at its boundary of zero.
+```
+
+```{r singular}
+res$singular
+res$tau_slope
+```
+
+The model has one random effect: a per-sample deviation in decay rate, with
+SD $\tau$. A singular fit means $\tau$ was estimated at exactly zero, its
+lower boundary. There is nothing else for it to be: one variance component,
+one boundary.
+
+```{r varcorr}
+as.data.frame(lme4::VarCorr(res$model))[, c("grp", "var1", "var2", "sdcor")]
+```
+
+The term is `distance_centered`, not `distance_from_anchor`, because the
+random effect is carried on distance measured from the middle of the
+analysis bins rather than from the anchor. That choice is not cosmetic;
+`?test_decay_slopes` explains why under *Why the random effect is
+one-dimensional*, and the short version is below.
+
+The example data provokes the boundary on purpose, since every sample in a
+group was simulated with an identical decay rate and there is genuinely no
+between-sample slope variation to find. Real data usually has some, and at
+two or three samples per group a boundary estimate is still fairly common,
+because detecting variation in a rate is harder than detecting the rate.
+
+What to do about it: nothing, for the test. In simulation the F test holds
+its nominal error rate at the cells where this happens. It matters for
+planning, because a $\tau$ of zero gives the most optimistic sample size the
+design can justify; `vignette("sample-size", package = "CovDecayAnalyzer")`
+takes `res$tau_slope` directly and says so when it is zero.
+
+### Why only one random effect
+
+Earlier versions gave each sample both a random intercept and a random
+slope. That model was over-specified here, and it is worth knowing why,
+because the reason is a property of the normalization rather than of any
+particular dataset.
+
+Coverage is normalized by each sample's median, so `log_norm_cov` has median
+zero within every sample. A sample that decays faster must therefore start
+higher: its intercept is a function of its slope, not a free parameter. The
+two per-sample effects move along a single direction. An unstructured
+`(1 + distance | sample)` covariance asks for two variances and a
+correlation to describe that one-parameter object, so the fitted correlation
+goes to $-1$ and nearly every fit is singular, including the 20-sample
+analysis in the case study.
+
+The current model names the single direction directly, as a random slope on
+centered distance. Across 26 simulation cells it matches the older form's
+Type I error and power everywhere while cutting singular fits by a factor of
+four or more at every cell, from 53% to 2% at two samples per group.
+Centering is the part that matters: the same model with the random effect
+pinned at the anchor rejects a true null 42% to 69% of the time.
+
+# Checks that change the answer
+
+This section is the difference between a result and a reportable result.
+
+## Near-zero bins
+
+**This is the most common reason a real decay analysis fails.** Coverage is
+modeled on the log scale, so a bin at or near zero sits at `log(epsilon)`,
+far below everything else, and exerts enormous leverage on a straight-line
+fit. A handful of such bins can erase a large effect.
+
+The shipped data has none, so let us create some. We zero out three bins per
+sample at the far end of the genome, the kind of structural dropout a
+repetitive or unmappable terminus produces:
+
+```{r dropout}
+dropped <- combined
+hit <- dropped$bin_mid > 1700
+dropped$norm_cov[hit]     <- 0
+dropped$log_norm_cov[hit] <- log(0 + 1e-5)   # the loader's default epsilon
+sum(hit) / length(unique(dropped$sample))    # bins affected per sample
+```
+
+Three bins out of twenty. Now refit:
+
+```{r dropout-test}
+res_drop <- test_decay_slopes(dropped, anchor_position = 1000)
+c(F_stat = res_drop$F_stat, p_value = res_drop$p_value)
+```
+
+The test no longer rejects. The six-fold effect is still in the data; the
+fit is simply being driven by twelve extreme points. The per-sample slopes
+show what happened:
+
+```{r dropout-slopes}
+fit_decay_slopes(dropped, anchor_position = 1000)
+```
+
+Every slope has been pulled toward a common steep value, and the group
+separation is nearly gone.
+
+The package warns about this automatically, which is the message printed
+above the result. `filter_low_coverage_bins()` removes the offending bins:
+
+```{r filter}
+cleaned <- filter_low_coverage_bins(dropped)
+res_clean <- test_decay_slopes(cleaned, anchor_position = 1000)
+c(F_stat = res_clean$F_stat, p_value = res_clean$p_value)
+```
+
+The effect is back. The default threshold is `min_norm_cov = 0.05`, that is,
+5% of the sample median; raise or lower it with the argument. Filtering is
+not automatic because dropping bins is an analysis decision, and a decision
+you should state.
+
+## Choosing a window
+
+`window` restricts the fit to bins within that distance of the anchor. Use
+it when you have a specific range in mind, such as "the first 50 kb", and
+leave it `NULL` for a whole-genome fit. It is also the cleanest remedy when
+near-zero bins are confined to the genome ends: a window that excludes them
+needs no filtering decision at all.
+
+```{r window}
+c(full_genome = suppressWarnings(
+      test_decay_slopes(combined, anchor_position = 1000)$p_value),
+  within_500bp = suppressWarnings(
+      test_decay_slopes(combined, anchor_position = 1000,
+                        window = 500)$p_value))
+```
+
+## Anchor placement and the arm ratio
+
+An anchor near a genome end has one long arm and one short one. Distance is
+absolute, so the two arms are pooled, and a lopsided anchor means most bins
+come from one side. `test_decay_significance()` reports this as `arm_ratio`,
+the shorter arm divided by the longer one (capped by `window` when you
+supply one):
+
+- `arm_ratio = 1`: the anchor is centered, arms balanced.
+- `arm_ratio < 0.3`: the package emits a message, because the random-anchor
+  null test may be anticonservative at this geometry.
+
+The 0.3 figure is a convention, not a threshold with a proof behind it.
+Treat it as a prompt to think about whether pooling the two arms is sensible
+for your biology, and consider fitting the arms separately if you expect
+them to differ.
+
+# Is the effect specific to this anchor?
+
+## The random-anchor null
+
+A group difference at one anchor could appear anywhere in the genome by
+chance, or because of coverage artifacts that happen to track treatment.
+`test_decay_significance()` refits the model at random anchor positions,
+builds a null distribution of F statistics, and reports where the observed F
+falls in it.
+
+```{r test-significance, message = FALSE, warning = FALSE}
+sig <- test_decay_significance(
+    combined,
+    anchor_position = 1000,
+    genome_length   = 2000,
+    n_random        = 50,
+    seed            = 2026
+)
+sig
+```
+
+```{r plot-null}
+plot_null_distribution(sig)
+```
+
+The empirical p-value is at its floor of `1 / (n_random + 1)`: the observed F
+beat every random anchor. Note the cost. Fifty random anchors took a few
+seconds on this 2 kb toy genome; the recommended `n_random = 500` on a real
+genome is minutes, so pass a `BiocParallel` param object through `BPPARAM`
+for anything serious.
+
+## Reading the two p-values
+
+The two p-values answer different questions and should be read together.
+The anchor LMM p-value asks whether the groups differ here; the empirical
+p-value asks whether that is unusual for this genome. The four combinations
+and what each means are tabulated in
+`vignette("null-distribution", package = "CovDecayAnalyzer")`.
+
+# Adapting to your own data
+
+- **Different genome.** Set `genome_length`, and choose an
+  `anchor_position` justified by biology rather than by the coverage profile
+  you are about to test.
+- **Different sequencing tool.** Get your coverage into the five required
+  columns, then either point `coverage_file` at the files or write a
+  layout helper like `breseq_coverage_paths()`.
+- **Bin size.** Larger genomes take larger bins; a 5 Mb bacterial genome
+  suits 5 to 10 kb. Keep at least 40 bins in the analyzed region.
+- **Number of groups.** The model handles any number. Pairwise contrasts
+  scale accordingly.
+- **Before you sequence.** Work out how many samples you need first:
+  `vignette("sample-size", package = "CovDecayAnalyzer")`.
+
+# Where to go next
+
+- `vignette("sample-size", package = "CovDecayAnalyzer")`: planning an
+  experiment.
+- `vignette("choosing-a-test", package = "CovDecayAnalyzer")`: the three
+  alternative tests and when each applies.
+- `vignette("null-distribution", package = "CovDecayAnalyzer")`: the
+  statistical methods in full.
+- `help(package = "CovDecayAnalyzer")`: every exported function, each with a
+  runnable example.
+
+# Session info
+
+```{r session-info}
+sessionInfo()
+```

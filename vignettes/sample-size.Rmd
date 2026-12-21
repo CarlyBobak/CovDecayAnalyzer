@@ -1,0 +1,266 @@
+---
+title: "3. Planning sample size"
+author:
+  - name: Carly Bobak
+    affiliation: Dartmouth College
+package: CovDecayAnalyzer
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{3. Planning sample size}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    fig.width  = 7,
+    fig.height = 4.5,
+    fig.align  = "center"
+)
+```
+
+```{r load-package, message = FALSE, warning = FALSE}
+library(CovDecayAnalyzer)
+library(ggplot2)
+```
+
+# How many samples per group?
+
+This is the question to settle before sequencing, not after. The package
+answers it with two functions:
+
+- `calc_power()`: given an effect and a number of samples, what is the
+  chance of detecting it?
+- `calc_sample_size()`: given an effect and a target power, how many samples
+  do you need?
+
+Both describe the primary test, `test_decay_slopes()`. They are based on a
+noncentral-F approximation fitted to a large simulation study of that test;
+`vignette("null-distribution", package = "CovDecayAnalyzer")` covers the
+test itself.
+
+# The one number you need: the standardized effect
+
+Power does not depend separately on how big the slope difference is and how
+noisy the data are. It depends on their ratio:
+
+$$
+\text{standardized effect} \;=\; \frac{\Delta}{\tau_{\mathrm{eff}}}
+$$
+
+where $\Delta$ is the difference in decay slope you want to detect (in log
+coverage per base pair) and $\tau_{\mathrm{eff}}$ is the standard deviation
+of a single sample's estimated slope. Two experiments with the same ratio
+need the same number of samples, whatever their genome or depth.
+
+As a rough guide, treat a standardized effect of 1 as small, 2 to 4 as
+moderate, and 8 or more as large.
+
+# If you already know the standardized effect
+
+This is the simple case and needs no data.
+
+```{r power-grid}
+grid <- expand.grid(effect = c(1, 2, 3, 4, 6, 8), n = 2:6)
+grid$power <- round(calc_power(grid$effect, grid$n, G = 2), 3)
+
+power_table <- reshape(
+    grid, idvar = "effect", timevar = "n", direction = "wide"
+)
+names(power_table) <- c("Delta/tau_eff", paste0("n=", 2:6))
+power_table
+```
+
+Read a row across to see what more replicates buy you. At a standardized
+effect of 2, going from 3 to 5 samples per group takes power from 0.45 to
+0.78. At an effect of 8 there is nothing to buy; two samples already give
+0.94.
+
+```{r power-curve, fig.height = 4.2}
+okabe <- unname(grDevices::palette.colors(9, "Okabe-Ito"))
+curve_dat <- expand.grid(effect = c(1, 2, 4, 8), n = 2:12)
+curve_dat$power <- calc_power(curve_dat$effect, curve_dat$n, G = 2)
+curve_dat$effect <- factor(curve_dat$effect)
+
+ggplot(curve_dat, aes(n, power, colour = effect)) +
+    geom_hline(yintercept = 0.8, linetype = 3) +
+    geom_line(linewidth = 0.9) +
+    geom_point(size = 1.8) +
+    scale_colour_manual(values = okabe[c(2, 3, 4, 6)]) +
+    scale_x_continuous(breaks = 2:12) +
+    scale_y_continuous(limits = c(0, 1)) +
+    labs(
+        x = "Samples per group", y = "Power",
+        colour = expression(Delta / tau[eff]),
+        title = "Power of test_decay_slopes() at alpha = 0.05, two groups",
+        subtitle = "Dotted line: 80% power"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(legend.position = "bottom")
+```
+
+Going the other way, for 80% power:
+
+```{r n-grid}
+effects <- c(0.5, 1, 1.5, 2, 3, 4, 6, 8)
+data.frame(
+    `Delta/tau_eff` = effects,
+    n_per_group = vapply(
+        effects,
+        function(x) suppressWarnings(calc_sample_size(x, G = 2)),
+        numeric(1)
+    ),
+    check.names = FALSE
+)
+```
+
+The requirement climbs steeply as the effect shrinks, because power depends
+on the *square* of the standardized effect. Halving the effect roughly
+quadruples the samples needed. An effect of 0.5 returns `NA`: 80% power is
+not reachable within the default `max_n = 50`.
+
+**More groups cost almost nothing.** The calculator models one group
+differing from a shared reference slope. Adding groups adds denominator
+degrees of freedom, which roughly cancels the extra comparison:
+
+```{r groups}
+vapply(2:4, function(G) suppressWarnings(calc_sample_size(2, G = G)),
+       numeric(1))
+```
+
+# If you have pilot data
+
+More often you have a pilot and need to turn it into a standardized effect.
+Two steps.
+
+**Step 1: get $\tau_{\mathrm{eff}}$ from the pilot's fitted model.**
+$\tau_{\mathrm{eff}}$ combines between-sample slope variation ($\tau$) with
+the uncertainty in any one sample's slope:
+
+$$
+\tau_{\mathrm{eff}} = \sqrt{\tau^2 + \sigma^2 / S_{xx}}
+$$
+
+$\tau$ is the between-sample slope SD and $\sigma$ the residual SD. A
+`test_decay_slopes()` result reports both, already in per-base-pair units.
+$S_{xx}$ depends only on the bin design, so `compute_tau_eff()` works it out
+from `bin_size`, `genome_length`, `anchor` and `window`.
+
+```{r pilot-recipe, eval = FALSE}
+pilot <- test_decay_slopes(combined, anchor_position = anchor, window = win)
+
+tau_eff <- compute_tau_eff(
+    tau = pilot$tau_slope, sigma = pilot$sigma_resid,
+    bin_size = 1000, genome_length = 238000,
+    anchor = 140000, window = 50000
+)
+```
+
+Use the same `anchor` and `window` you plan to analyze with. $S_{xx}$ is a
+property of the bins that enter the fit, and a narrow window around a
+central anchor has far less spread in distance than the whole genome, which
+raises $\tau_{\mathrm{eff}}$ and so raises the sample size.
+
+**If the pilot reports `tau_slope` of exactly zero.** That is a boundary
+estimate, not a failure: the pilot found no between-sample variation in
+decay rate, which happens often at two samples per group. The calculation
+still works, because the two terms under the square root are separate
+sources of uncertainty. With $\tau = 0$, $\tau_{\mathrm{eff}}$ becomes
+$\sigma / \sqrt{S_{xx}}$, the uncertainty in one sample's slope from its own
+bins, and the question becomes how many samples you need when the only noise
+is within-sample. `compute_tau_eff()` accepts it and says so in a message.
+
+Treat that answer as a floor. A pilot that did not detect between-sample
+variation has not shown there is none, and $\tau$ can only be zero or
+larger, so any real variation can only raise the requirement. Rerun with a
+plausible non-zero $\tau$ to see by how much.
+
+**Step 2: divide, or let the package do both at once.** Here is a worked
+example on a herpesvirus-scale design, with $\tau$ and $\sigma$ as a pilot
+might deliver them:
+
+```{r worked}
+tau_eff <- compute_tau_eff(
+    tau = 1e-7, sigma = 0.2,
+    bin_size = 1000, genome_length = 238000,
+    anchor = 140000, window = 50000
+)
+tau_eff
+
+delta <- 3e-6                 # the slope difference worth detecting
+delta / tau_eff               # the standardized effect
+calc_sample_size(delta / tau_eff, G = 2)
+```
+
+`calc_sample_size_from_params()` does both steps in one call and is the
+version to use in a script:
+
+```{r from-params}
+calc_sample_size_from_params(
+    tau = 1e-7, sigma = 0.2, Delta = 3e-6, G = 2,
+    bin_size = 1000, genome_length = 238000,
+    anchor = 140000, window = 50000
+)
+```
+
+# Two warnings the calculator will give you
+
+## Fewer than 40 bins
+
+The power surface was fitted to simulations in which many bins support each
+per-sample slope. With few bins it overestimates power. The package says so
+rather than letting you walk into it. The example data shipped with this
+package has only 20 bins per sample, so it triggers the message:
+
+```{r small-support}
+compute_tau_eff(
+    tau = 1e-7, sigma = 0.2,
+    bin_size = 100, genome_length = 2000, anchor = 1000
+)
+```
+
+A sample size returned in this regime is an **optimistic lower bound**, not
+a safe target. The fix is usually a smaller `bin_size`, which gives more
+bins over the same region.
+
+## Effects outside the fitted range
+
+The surface was fitted over standardized effects of roughly 0.02 to 16.
+Outside that range the returned number is an extrapolation. If your
+standardized effect comes out in the hundreds, something is wrong with the
+inputs rather than wonderful about the experiment; check that `tau` was
+converted out of scaled units.
+
+# Caveats worth carrying into a grant
+
+1. **The calculator plans the mixed-model test only.** The two-stage and
+   rank-based alternatives in
+   `vignette("choosing-a-test", package = "CovDecayAnalyzer")` have
+   different power, and on data with a coverage profile shared across
+   samples the two-stage test can need fewer replicates. The calculator does
+   not model them.
+2. **One pilot gives one estimate of the variance.** A new run at a
+   different depth or batch may be noisier. It is worth recomputing the
+   requirement at 1.5 and 2 times the pilot `tau_eff` to see how much the
+   plan moves.
+3. **Planning for the effect you observed is optimistic.** A pilot effect is
+   an estimate, and the ones that get piloted are often the lucky ones.
+   Plan for the smallest effect that would still change your conclusion.
+4. **`n = 2` is the floor.** `calc_sample_size()` never returns less than 2,
+   and power at 2 can exceed the target. Two samples per group is also where
+   a pilot is most likely to report `tau_slope` of zero, which feeds back
+   into point 2; see
+   `vignette("quickstart", package = "CovDecayAnalyzer")`.
+
+# Session info
+
+```{r session-info}
+sessionInfo()
+```
