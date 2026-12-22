@@ -142,6 +142,57 @@ Setting `Ncpus` above parallelizes across packages and is worth doing.
 Parallel `make` within a package is not: the slow file is a single
 translation unit, so `-j` does nothing for it.
 
+Two caveats pull the other way. When binaries are working there is
+almost nothing to compile, so a login node is a reasonable place to
+install: it is downloading and unpacking, not building. And compute
+nodes on many clusters have **no outbound internet**, so a download
+started there fails with `All download methods failed` however correct
+the repository configuration is. If that happens, install from the
+login node and reserve the compute node for the analysis itself.
+
+### Known installation blockers
+
+Two failures that look like something else.
+
+**`BiocParallel` fails to compile against recent `BH`.** `BH` 1.93.0-1
+ships Boost 1.93, which changed a `construct_n` signature.
+`BiocParallel` carries a patched header set targeting Boost 1.87, so
+the build dies with `mismatched types 'SegmentManager*' and 'long
+unsigned int'`. `BiocParallel` 1.44.0 in Bioconductor 3.22 carries the
+same patch, so moving to a newer Bioconductor release does not help.
+Install a `BH` that works, then `BiocParallel`, then everything else:
+
+```bash
+Rscript -e 'install.packages("BH", repos = "https://packagemanager.posit.co/cran/__linux__/centos8/2026-10-15"); packageVersion("BH")'
+Rscript -e 'install.packages("BiocManager"); BiocManager::install("BiocParallel", update = FALSE, ask = FALSE)'
+```
+
+`BH` 1.90.0-1 and 1.87.0-1 both work. Pass `upgrade = "never"` to
+later installs so nothing quietly restores 1.93.
+
+**A stale lock makes healthy packages look broken.** An interrupted
+install leaves `00LOCK-<package>` behind, and every package downstream
+of the locked one then fails too. The symptom is a list of unrelated
+failures:
+
+```
+installation of 4 packages failed:
+  'RcppArmadillo', 'forecast', 'doBy', 'pbkrtest'
+```
+
+That is one lock on `RcppArmadillo`, not four broken packages:
+`pbkrtest` imports `doBy`, which imports `forecast`, which links to
+`RcppArmadillo`. Clear the locks and re-run before investigating
+anything else. See *Recovering from an interrupted install* below.
+
+That chain is also why the dependency tree is so heavy. A
+time-series forecasting package and a linear algebra backend are hard
+requirements of a Kenward-Roger test, by way of `doBy`.
+
+Install dependencies with the default, or explicitly first. Passing
+`dependencies = TRUE` to `install_local()` or `install_github()` pulls
+`Suggests` recursively and drags in packages this one never loads.
+
 ### If binaries are unavailable
 
 Lower the optimization level for the one-time build:
@@ -154,6 +205,41 @@ printf 'CXXFLAGS = -O1 -g0 -pipe\nCXX17FLAGS = -O1 -g0 -pipe\n' >> ~/.R/Makevars
 Remove those lines once the install finishes. They apply to every
 package built afterwards, and `lme4` compiled at `-O1` makes every
 model fit slower.
+
+### Reproducing the manuscript's package versions
+
+`simulations/renv.lock` records the exact versions every published
+number was computed with, including `lme4` 1.1-37, `emmeans` 1.11.2-8
+and `pbkrtest` 0.5.5 under R 4.5.1. A fresh install today gets
+considerably newer versions of the first two.
+
+Restoring that lockfile on another machine is harder than it looks, and
+is only worth attempting when numbers must match the paper exactly:
+
+- The lockfile is a snapshot of one library accumulated over time, so
+  no single dated CRAN snapshot supplies all of it. Some versions are
+  older than any given snapshot and some are newer, and the ones that
+  are newer cannot be fetched from the CRAN archive at all.
+- It is the lockfile of the *simulations* project, so it carries
+  `targets` and `igraph`. `igraph` needs the `glpk-devel` system
+  library, which usually means an administrator.
+- renv's own pinned version may not exist in the snapshot being used.
+
+Restore only what the package imports, which avoids all three:
+
+```bash
+export RENV_CONFIG_REPOS_OVERRIDE="https://packagemanager.posit.co/cran/__linux__/centos8/<date>"
+Rscript -e 'renv::restore(packages = c("lme4","lmerTest","pbkrtest","emmeans",
+                                       "data.table","tibble","ggplot2","BiocParallel"))'
+```
+
+`RENV_CONFIG_REPOS_OVERRIDE` is needed because a project `.Rprofile`
+replaces the user one, so the `repos` set in `~/.Rprofile` is not in
+effect inside an renv project.
+
+For ordinary analysis, current versions are fine: the test suite passes
+against them. Use the lockfile when a result is going next to a
+published figure.
 
 ### Compiler warnings are expected
 
