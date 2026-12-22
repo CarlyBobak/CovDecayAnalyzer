@@ -43,6 +43,10 @@ its headers are used, and to `stringi`, which arrives through
 `pbkrtest`. None of it is removable: `lme4`, `lmerTest` and `pbkrtest`
 are the primary test.
 
+Throughout this section, blocks marked `bash` are typed at the shell
+prompt and blocks marked `r` at the R console (`>`). `Rscript` is a
+shell command: it starts R, runs the code it is given, and exits.
+
 Before anything else, check whether your cluster already provides the
 stack. A site library beats everything below.
 
@@ -55,24 +59,74 @@ module spider r-lme4
 
 This is the one change worth making. Point R at a binary CRAN
 repository, which serves prebuilt Linux packages instead of source.
-First find your distribution codename:
+First identify the distribution:
 
 ```bash
-. /etc/os-release; echo "$ID $VERSION_ID $VERSION_CODENAME"   # e.g. ubuntu 22.04 jammy
+. /etc/os-release; echo "$ID $VERSION_ID"
 ```
 
-Then, in `~/.Rprofile` on the cluster, substituting your codename:
+Then map it to the repository's identifier, which is not always the
+distribution's own name. On Ubuntu and Debian it is the release
+codename; on Red Hat family systems it is not:
+
+| Distribution | Identifier |
+|:---|:---|
+| Ubuntu 22.04 / 24.04 | `jammy` / `noble` |
+| Debian 12 / 13 | `bookworm` / `trixie` |
+| RHEL 8, Rocky 8, Alma 8 | `centos8` |
+| RHEL 9, Rocky 9, Alma 9 | `rhel9` |
+| SLES 15 SP6+ | `opensuse156` |
+| anything else, glibc 2.28+ | `manylinux_2_28` |
+
+The authoritative list, including which identifiers currently have
+binaries, is the setup page at <https://packagemanager.posit.co>.
+
+Then, in `~/.Rprofile` on the cluster, substituting your identifier:
 
 ```r
-options(repos = c(P3M = "https://packagemanager.posit.co/cran/__linux__/jammy/latest"))
-options(Ncpus = 8)
+options(
+  repos = c(P3M = "https://packagemanager.posit.co/cran/__linux__/centos8/latest"),
+  HTTPUserAgent = sprintf(
+    "R/%s R (%s)",
+    getRversion(),
+    paste(getRversion(), R.version$platform, R.version$arch, R.version$os)
+  ),
+  Ncpus = 8
+)
 ```
 
-Two limits. The binaries are CRAN only, so `BiocParallel` still builds
-from source, but its compiled component is small. And the repository
-must match your distribution and R version; if R starts compiling
-anyway, the codename in the URL is usually wrong. A portable
-`manylinux` build is available for distributions not served directly.
+The `HTTPUserAgent` line is not optional on a cluster. The repository
+decides whether to serve a binary or source from the User-Agent header,
+and only R built by Posit sets a usable one by default. An R from a
+distribution package or built from source, which is what module systems
+usually provide, will be served source packages and compile the entire
+tree despite the repository being set correctly.
+
+Confirm both options are live before installing anything:
+
+```bash
+Rscript -e 'getOption("repos"); getOption("HTTPUserAgent")'
+```
+
+A user `~/.Rprofile` is skipped when R is started with `--vanilla`, is
+overridden by a project-level `.Rprofile`, and is overridden by `renv`,
+which manages `repos` itself.
+
+The proof that it worked is in the install log: each package should
+report
+
+```
+* installing *binary* package 'RcppEigen' ...
+```
+
+If it says `*source*` instead, either the User-Agent is not set or the
+identifier in the URL does not match the distribution.
+
+Two limits remain even when it is working. The binaries are CRAN only,
+so `BiocParallel` still builds from source, though its compiled
+component is small. And not every CRAN package is built for every
+distribution and R version. A portable `manylinux` build is available
+for distributions not served directly.
 
 ### Build on a compute node, not a login node
 
@@ -115,6 +169,30 @@ ps -u $USER -o pid,etime,pcpu,rss,comm | grep cc1plus
 
 Near 100% CPU means it is working. Near zero, with resident memory in
 the gigabytes, means it is swapping.
+
+### Recovering from an interrupted install
+
+Interrupting a source install leaves a lock directory behind, and the
+next attempt fails with `ERROR: failed to lock directory`. Clear them
+before retrying.
+
+Interrupting the install returns you to the R console, so quit R first.
+At the `>` prompt:
+
+```r
+.libPaths()[1]      # note this path
+q(save = "no")
+```
+
+Then, at the shell prompt, using the path printed above:
+
+```bash
+ls -d /path/to/library/00LOCK* 2>/dev/null && rm -rf /path/to/library/00LOCK*
+```
+
+Packages that finished installing before the interruption are kept and
+are skipped on the next attempt, so nothing is lost by stopping a slow
+build and restarting it with binaries configured.
 
 ## Input data
 
