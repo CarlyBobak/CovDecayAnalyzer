@@ -32,6 +32,90 @@ Not yet on Bioconductor. From GitHub:
 remotes::install_github("CarlyBobak/CovDecayAnalyzer")
 ```
 
+## Installation on an HPC cluster
+
+Installing from source on a cluster compiles a lot of C++ and can take
+the better part of an hour. The package itself has no compiled code; the
+cost is in the dependency tree, which is 53 packages, 23 of them with
+compiled code. Most of the time goes to `RcppEigen`, which `lme4` lists
+under `LinkingTo` and which must therefore be installed even though only
+its headers are used, and to `stringi`, which arrives through
+`pbkrtest`. None of it is removable: `lme4`, `lmerTest` and `pbkrtest`
+are the primary test.
+
+Before anything else, check whether your cluster already provides the
+stack. A site library beats everything below.
+
+```bash
+module avail R
+module spider r-lme4
+```
+
+### Install binaries instead of compiling
+
+This is the one change worth making. Point R at a binary CRAN
+repository, which serves prebuilt Linux packages instead of source.
+First find your distribution codename:
+
+```bash
+. /etc/os-release; echo "$ID $VERSION_ID $VERSION_CODENAME"   # e.g. ubuntu 22.04 jammy
+```
+
+Then, in `~/.Rprofile` on the cluster, substituting your codename:
+
+```r
+options(repos = c(P3M = "https://packagemanager.posit.co/cran/__linux__/jammy/latest"))
+options(Ncpus = 8)
+```
+
+Two limits. The binaries are CRAN only, so `BiocParallel` still builds
+from source, but its compiled component is small. And the repository
+must match your distribution and R version; if R starts compiling
+anyway, the codename in the URL is usually wrong. A portable
+`manylinux` build is available for distributions not served directly.
+
+### Build on a compute node, not a login node
+
+Compiling `RcppEigen` peaks at a few GB of memory. Under a login node's
+memory cap it swaps, which is the usual reason an install appears to
+stall for half an hour.
+
+```bash
+srun --mem=8G --cpus-per-task=4 --time=1:00:00 --pty bash
+```
+
+Setting `Ncpus` above parallelizes across packages and is worth doing.
+Parallel `make` within a package is not: the slow file is a single
+translation unit, so `-j` does nothing for it.
+
+### If binaries are unavailable
+
+Lower the optimization level for the one-time build:
+
+```bash
+mkdir -p ~/.R
+printf 'CXXFLAGS = -O1 -g0 -pipe\nCXX17FLAGS = -O1 -g0 -pipe\n' >> ~/.R/Makevars
+```
+
+Remove those lines once the install finishes. They apply to every
+package built afterwards, and `lme4` compiled at `-O1` makes every
+model fit slower.
+
+### Compiler warnings are expected
+
+A source install prints pages of `-Wignored-attributes` warnings naming
+`Eigen` template types and `fastLm.cpp`. They come from Eigen's
+vectorized types under GCC, appear in every `RcppEigen` build, and are
+not a sign of a problem. To tell a slow compile from a stalled one,
+check that the compiler is still using CPU:
+
+```bash
+ps -u $USER -o pid,etime,pcpu,rss,comm | grep cc1plus
+```
+
+Near 100% CPU means it is working. Near zero, with resident memory in
+the gigabytes, means it is swapping.
+
 ## Input data
 
 The package reads tab-delimited per-base coverage files. Required
