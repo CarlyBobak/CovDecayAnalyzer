@@ -200,6 +200,10 @@
 #'   `variant = "perm_gated"` when enumeration is not possible. The
 #'   caller's random-number state is restored afterwards. Ignored by the
 #'   chi-square variants.
+#' @param filter_low_coverage Logical. Passed to [fit_decay_slopes()]. If
+#'   `TRUE` (default), bins whose normalized coverage is below 0.05 of the
+#'   sample median are removed before the per-sample slopes are fit. Set
+#'   `FALSE` to fit on all bins and receive a warning instead.
 #'
 #' @return An S3 object of class `"decay_kw"`, a named list with elements:
 #'   \describe{
@@ -257,13 +261,15 @@ test_decay_slopes_kw <- function(combined,
                                              "chisq_gated",
                                              "perm_gated"),
                                  window = NULL,
-                                 seed = NULL) {
+                                 seed = NULL,
+                                 filter_low_coverage = TRUE) {
     cl <- match.call()
     variant <- match.arg(variant)
     if (!is.null(seed) && (!is.numeric(seed) || length(seed) != 1L)) {
         stop("`seed` must be a single integer or NULL.")
     }
-    prep <- .prepare_slope_data(combined, anchor_position, window)
+    prep <- .prepare_slope_data(combined, anchor_position, window,
+        filter_low_coverage)
     sl <- prep$slopes
     G <- nlevels(sl$group)
 

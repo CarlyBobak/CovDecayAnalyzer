@@ -135,6 +135,16 @@ add_distance_from_anchor <- function(combined,
 #' @param min_bins Positive integer. Minimum number of usable bins
 #'   required to attempt a fit for a given sample. Samples with fewer
 #'   than this are skipped with a warning. Default 5.
+#' @param filter_low_coverage Logical. If `TRUE` (default), bins whose
+#'   normalized coverage is below 0.05 of the sample median are removed
+#'   before fitting, and their number is reported in a message. On the log
+#'   scale such a bin is not a small value but a distant one, and it exerts
+#'   high leverage on every fit that contains it: in simulation, dropouts
+#'   affecting as little as 0.5% of bins drive the Type~I error of this
+#'   test down to 0.006, and removing the affected bins returns it to
+#'   nominal. Set `FALSE` to fit on all bins and receive a warning instead.
+#'   See
+#'   [filter_low_coverage_bins()] for the filter applied on its own.
 #'
 #' @return A tibble with one row per successfully-fit sample:
 #'   \describe{
@@ -174,7 +184,8 @@ add_distance_from_anchor <- function(combined,
 fit_decay_slopes <- function(combined,
                             anchor_position = NULL,
                             window = NULL,
-                            min_bins = 5L) {
+                            min_bins = 5L,
+                            filter_low_coverage = TRUE) {
     if (!is.data.frame(combined)) {
         stop("`combined` must be a data.frame or tibble.")
     }
@@ -204,7 +215,7 @@ fit_decay_slopes <- function(combined,
     combined <- combined[is.finite(combined$log_norm_cov) &
         is.finite(combined$distance_from_anchor), , drop = FALSE]
 
-    .warn_low_coverage(combined)
+    combined <- .apply_low_coverage(combined, filter_low_coverage)
 
     samples <- unique(combined$sample)
     if (length(samples) == 0L) {

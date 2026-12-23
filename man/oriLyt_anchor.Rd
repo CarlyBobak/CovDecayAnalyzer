@@ -24,11 +24,11 @@ reference assembly known to this package, for use as the
 }
 \details{
 oriLyt coordinates are properties of an assembly, not of a species.
-Published HCMV coordinates in the region of 93,000 to 94,000 bp refer to
-Merlin and AD169-derived numbering and are \strong{not} correct for
-\code{TB40E5_JPK_MS_man}, where oriLyt is at 140,000 bp. Using one assembly's
-coordinate against another's reference silently measures decay from the
-wrong place.
+Published HCMV coordinates near 93,000 bp derive from AD169 numbering
+(GenBank X17403), in which the minimal oriLyt core maps to roughly
+92,200 to 93,700 bp. They are \strong{not} correct for \code{TB40E5_JPK_MS_man},
+where oriLyt is at 140,000 bp. Using one assembly's coordinate against
+another's reference silently measures decay from the wrong place.
 
 The registry is deliberately small. It holds only coordinates confirmed
 against coverage data: in \code{TB40E5_JPK_MS_man}, ganciclovir-treated

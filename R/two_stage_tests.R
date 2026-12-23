@@ -13,7 +13,8 @@
 ## requirements. Returns the per-sample slopes with `group` as a factor.
 #' @keywords internal
 #' @noRd
-.prepare_slope_data <- function(combined, anchor_position, window) {
+.prepare_slope_data <- function(combined, anchor_position, window,
+                                filter_low_coverage = TRUE) {
     if (!is.data.frame(combined)) {
         stop("`combined` must be a data.frame or tibble.")
     }
@@ -29,7 +30,8 @@
         stop("Need at least two groups to test group differences.")
     }
     slopes <- fit_decay_slopes(combined,
-        anchor_position = anchor_position, window = window)
+        anchor_position = anchor_position, window = window,
+        filter_low_coverage = filter_low_coverage)
     slopes <- as.data.frame(slopes)
     slopes$group <- factor(slopes$group)
     slopes$group <- droplevels(slopes$group)
@@ -98,6 +100,10 @@
 #' @param window Optional positive numeric scalar. Restrict the fit to
 #'   bins within `window` base pairs of the anchor, as in
 #'   [test_decay_slopes()].
+#' @param filter_low_coverage Logical. Passed to [fit_decay_slopes()]. If
+#'   `TRUE` (default), bins whose normalized coverage is below 0.05 of the
+#'   sample median are removed before the per-sample slopes are fit. Set
+#'   `FALSE` to fit on all bins and receive a warning instead.
 #'
 #' @return An S3 object of class `"decay_two_stage"`, a named list with
 #'   elements:
@@ -154,10 +160,12 @@
 test_decay_slopes_two_stage <- function(combined,
                                         anchor_position = NULL,
                                         variant = c("pooled", "welch"),
-                                        window = NULL) {
+                                        window = NULL,
+                                        filter_low_coverage = TRUE) {
     cl <- match.call()
     variant <- match.arg(variant)
-    prep <- .prepare_slope_data(combined, anchor_position, window)
+    prep <- .prepare_slope_data(combined, anchor_position, window,
+        filter_low_coverage)
     sl <- prep$slopes
     G <- nlevels(sl$group)
 

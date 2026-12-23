@@ -8,7 +8,8 @@ test_decay_slopes_two_stage(
   combined,
   anchor_position = NULL,
   variant = c("pooled", "welch"),
-  window = NULL
+  window = NULL,
+  filter_low_coverage = TRUE
 )
 }
 \arguments{
@@ -26,6 +27,11 @@ in base pairs. Required unless \code{combined} has a
 \item{window}{Optional positive numeric scalar. Restrict the fit to
 bins within \code{window} base pairs of the anchor, as in
 \code{\link[=test_decay_slopes]{test_decay_slopes()}}.}
+
+\item{filter_low_coverage}{Logical. Passed to \code{\link[=fit_decay_slopes]{fit_decay_slopes()}}. If
+\code{TRUE} (default), bins whose normalized coverage is below 0.05 of the
+sample median are removed before the per-sample slopes are fit. Set
+\code{FALSE} to fit on all bins and receive a warning instead.}
 }
 \value{
 An S3 object of class \code{"decay_two_stage"}, a named list with

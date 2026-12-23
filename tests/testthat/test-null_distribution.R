@@ -425,15 +425,17 @@ test_that("null_distribution_F warns once, not once per random anchor", {
 })
 
 
-test_that("test_decay_significance gives a single near-zero bin warning", {
+test_that("test_decay_significance reports near-zero bins once", {
     skip_if_not_installed("lmerTest")
     skip_if_not_installed("emmeans")
     d <- .lowcov_fake(G = 2, n = 4, seed = 9)
-    res <- .collect_warnings(
-        test_decay_significance(d, anchor_position = 0,
+    ## The observed-anchor fit filters and says so once; the per-anchor
+    ## refits are suppressed so the report does not fire n_random times.
+    msgs <- testthat::capture_messages(
+        res <- test_decay_significance(d, anchor_position = 0,
             genome_length = 100000L, n_random = 4L, seed = 1L))
-    cls <- vapply(res$warnings, function(w) class(w)[1], character(1))
-    expect_equal(sum(cls == "cda_low_coverage_warning"), 1L)
+    expect_equal(sum(grepl("^Removed [0-9]+ of", msgs)), 1L)
+    expect_s3_class(res, "decay_significance")
 })
 
 

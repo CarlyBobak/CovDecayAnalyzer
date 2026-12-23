@@ -182,3 +182,59 @@
     combined$distance_from_anchor <- recomputed
     combined
 }
+
+
+## -------------------------------------------------------------------------
+## Near-zero bin handling at the analysis entry points.
+##
+## Simulation establishes that near-zero bins break calibration of the
+## primary test outright: Type I error falls to 0.006 at dropout fractions
+## as small as 0.5% of bins, and removing them returns it to nominal. The
+## departure begins at the smallest fraction examined, so this is handled
+## rather than reported, and `filter_low_coverage = FALSE` restores the
+## previous warn-only behaviour for callers who need the unfiltered fit.
+## -------------------------------------------------------------------------
+
+#' @keywords internal
+#' @noRd
+.apply_low_coverage <- function(combined, filter_low_coverage,
+                                min_norm_cov = .LOW_COV_THRESHOLD) {
+    if (!is.logical(filter_low_coverage) ||
+        length(filter_low_coverage) != 1L || is.na(filter_low_coverage)) {
+        stop("`filter_low_coverage` must be TRUE or FALSE.")
+    }
+    if (!filter_low_coverage) {
+        .warn_low_coverage(combined, min_norm_cov)
+        return(combined)
+    }
+
+    flag <- .low_coverage_flag(combined, min_norm_cov)
+    n_low <- sum(flag)
+    if (n_low == 0L) return(combined)
+
+    n_total <- nrow(combined)
+    n_samp <- length(unique(combined$sample[flag]))
+    out <- filter_low_coverage_bins(combined, min_norm_cov = min_norm_cov,
+        quiet = TRUE)
+
+    message(sprintf(paste0(
+        "Removed %d of %d bins (%.1f%%) in %d sample(s) with normalized ",
+        "coverage below %g before fitting. Pass ",
+        "`filter_low_coverage = FALSE` to fit on all bins."),
+        n_low, n_total, 100 * n_low / n_total, n_samp, min_norm_cov))
+
+    ## Removing a large share of the data changes what is being estimated,
+    ## which is worth more than a message. Genuine decay can carry far-field
+    ## bins below the threshold at an anchor near a reference end.
+    if (n_low / n_total > 0.25) {
+        warning(structure(
+            class = c("cda_low_coverage_warning", "warning", "condition"),
+            list(message = sprintf(paste0(
+                "%.1f%% of bins were below %g and have been removed. At an ",
+                "anchor near a reference end, genuine decay can carry ",
+                "far-field bins below the threshold; check that these are ",
+                "dropouts rather than signal."),
+                100 * n_low / n_total, min_norm_cov), call = NULL)))
+    }
+    out
+}

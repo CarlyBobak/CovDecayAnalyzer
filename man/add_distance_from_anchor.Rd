@@ -19,9 +19,9 @@ a different assembly yields a decay analysis that completes and
 reports a p-value from the wrong place. Common choices are a
 replication origin, genome start (\code{0}), or genome end
 (\code{genome_length}). For HCMV \code{TB40E5_JPK_MS_man}, oriLyt is at
-\code{140000}; see \code{\link[=oriLyt_anchor]{oriLyt_anchor()}}. Coordinates near \code{93000} appear in
-the literature for Merlin and AD169-derived numbering and are not
-correct for \code{TB40E5_JPK_MS_man}.}
+\code{140000}; see \code{\link[=oriLyt_anchor]{oriLyt_anchor()}}. Coordinates near \code{93000} derive from
+AD169 numbering (GenBank X17403) and are not correct for
+\code{TB40E5_JPK_MS_man}.}
 
 \item{genome_length}{Optional positive integer. If supplied, used to
 sanity-check that \code{anchor_position} does not exceed the reference

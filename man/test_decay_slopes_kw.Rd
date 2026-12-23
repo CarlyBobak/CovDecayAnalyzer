@@ -10,7 +10,8 @@ test_decay_slopes_kw(
   anchor_position = NULL,
   variant = c("chisq_ungated", "chisq_gated", "perm_gated"),
   window = NULL,
-  seed = NULL
+  seed = NULL,
+  filter_low_coverage = TRUE
 )
 }
 \arguments{
@@ -34,6 +35,11 @@ bins within \code{window} base pairs of the anchor, as in
 \code{variant = "perm_gated"} when enumeration is not possible. The
 caller's random-number state is restored afterwards. Ignored by the
 chi-square variants.}
+
+\item{filter_low_coverage}{Logical. Passed to \code{\link[=fit_decay_slopes]{fit_decay_slopes()}}. If
+\code{TRUE} (default), bins whose normalized coverage is below 0.05 of the
+sample median are removed before the per-sample slopes are fit. Set
+\code{FALSE} to fit on all bins and receive a warning instead.}
 }
 \value{
 An S3 object of class \code{"decay_kw"}, a named list with elements:

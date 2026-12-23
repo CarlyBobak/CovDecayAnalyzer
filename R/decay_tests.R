@@ -152,6 +152,16 @@
 #' @param quiet Logical. If `TRUE` (default), suppress convergence and
 #'   singular-fit messages from `lme4`. Fitting errors are still raised
 #'   to the caller.
+#' @param filter_low_coverage Logical. If `TRUE` (default), bins whose
+#'   normalized coverage is below 0.05 of the sample median are removed
+#'   before fitting, and their number is reported in a message. On the log
+#'   scale such a bin is not a small value but a distant one, and it exerts
+#'   high leverage on every fit that contains it: in simulation, dropouts
+#'   affecting as little as 0.5% of bins drive the Type~I error of this
+#'   test down to 0.006, and removing the affected bins returns it to
+#'   nominal. Set `FALSE` to fit on all bins and receive a warning instead.
+#'   See
+#'   [filter_low_coverage_bins()] for the filter applied on its own.
 #'
 #' @section Input requirements:
 #'
@@ -257,7 +267,8 @@ test_decay_slopes <- function(combined,
                             anchor_position = NULL,
                             window = NULL,
                             reml = TRUE,
-                            quiet = TRUE) {
+                            quiet = TRUE,
+                            filter_low_coverage = TRUE) {
     if (!is.data.frame(combined)) {
         stop("`combined` must be a data.frame or tibble.")
     }
@@ -286,7 +297,7 @@ test_decay_slopes <- function(combined,
 
     combined <- combined[is.finite(combined$log_norm_cov) &
         is.finite(combined$distance_from_anchor), , drop = FALSE]
-    .warn_low_coverage(combined)
+    combined <- .apply_low_coverage(combined, filter_low_coverage)
     combined$group <- factor(combined$group)
 
     n_groups <- length(unique(combined$group))

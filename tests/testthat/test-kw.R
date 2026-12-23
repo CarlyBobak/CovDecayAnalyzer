@@ -163,7 +163,8 @@ test_that("perm_gated agrees with the simulation's permutation arm", {
 test_that("KW test warns once about near-zero bins", {
     d <- .lowcov_fake()
     res <- .collect_warnings(
-        test_decay_slopes_kw(d, anchor_position = 0, variant = "chisq_ungated"))
+        test_decay_slopes_kw(d, anchor_position = 0, variant = "chisq_ungated",
+            filter_low_coverage = FALSE))
     expect_length(res$warnings, 1L)
     expect_s3_class(res$warnings[[1]], "cda_low_coverage_warning")
 })

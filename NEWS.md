@@ -1,5 +1,40 @@
 # CovDecayAnalyzer (development version, pre-0.1.0)
 
+## Behaviour changes
+
+Two changes alter the results of existing code. Both replace a silent or
+advisory path with one that acts or stops.
+
+* `fit_decay_slopes()`, `test_decay_slopes()`, `test_decay_slopes_two_stage()`
+  and `test_decay_slopes_kw()` gain `filter_low_coverage`, default `TRUE`:
+  bins whose normalized coverage is below 0.05 of the sample median are now
+  removed before fitting, and their number reported in a message. Previously
+  they were kept and a warning suggested filtering. On the log scale such a
+  bin is not a small value but a distant one, and it has high leverage on
+  every fit containing it: in simulation, dropouts affecting 0.5% of bins
+  drive the Type I error of the primary test down to 0.006, and removing them
+  returns it to nominal across the dropout family. Because the departure
+  begins at the smallest fraction examined, there is no range in which
+  keeping the bins is safe. On clean data the filter costs at most 0.009 in
+  power. Pass `filter_low_coverage = FALSE` for the previous behaviour.
+  `test_decay_significance()` applies the same treatment to the observed
+  anchor and to the random-anchor refits, so the two remain comparable; it
+  has no argument to disable it.
+
+* `anchor_position` is no longer ignored when `combined` already carries a
+  `distance_from_anchor` column. It is now used, and a disagreement between
+  the two is an error naming the anchor the stored column was built from.
+  Code that computed distances once and then passed a different anchor
+  downstream was silently measuring from the first; it will now stop.
+
+## Corrections
+
+* The documented oriLyt coordinate for HCMV was wrong. Several places gave
+  93000 and attributed it to TB40/E; 93000 is AD169 numbering (GenBank
+  X17403). In `TB40E5_JPK_MS_man` oriLyt is at 140000. `oriLyt_anchor()` is
+  new and returns coordinates verified against coverage data.
+
+
 * New: `calc_power()` returns the predicted power of the primary test for a
   standardized effect `Delta / tau_eff`, `n` samples per group and `G` groups.
   It is the power function that `calc_sample_size()` inverts, vectorized over

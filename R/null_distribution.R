@@ -278,12 +278,17 @@ null_distribution_F <- function(combined,
         function(pos) {
             tryCatch(
                 {
-                    res <- .muffle_low_coverage(test_decay_slopes(
-                        combined,
-                        anchor_position = pos,
-                        window          = window,
-                        quiet           = TRUE
-                    ))
+                    ## The observed-anchor fit and the null refits must
+                    ## treat near-zero bins the same way, so the refits take
+                    ## the same default. suppressMessages() keeps the
+                    ## per-refit filter report from firing K times.
+                    res <- suppressMessages(.muffle_low_coverage(
+                        test_decay_slopes(
+                            combined,
+                            anchor_position = pos,
+                            window          = window,
+                            quiet           = TRUE
+                        )))
                     res$F_stat
                 },
                 error = function(e) NA_real_

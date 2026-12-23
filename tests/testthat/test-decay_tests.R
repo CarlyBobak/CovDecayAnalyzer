@@ -156,7 +156,8 @@ test_that("print.decay_test shows a diagnostic only for singular or non-converge
 
 test_that("test_decay_slopes warns about near-zero bins and filtering clears it", {
     d <- .lowcov_fake(G = 2, n = 4, seed = 8)
-    res <- .collect_warnings(test_decay_slopes(d, anchor_position = 0))
+    res <- .collect_warnings(test_decay_slopes(d, anchor_position = 0,
+        filter_low_coverage = FALSE))
     cls <- vapply(res$warnings, function(w) class(w)[1], character(1))
     expect_equal(sum(cls == "cda_low_coverage_warning"), 1L)
     clean <- .collect_warnings(test_decay_slopes(

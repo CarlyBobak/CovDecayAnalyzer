@@ -74,11 +74,22 @@ test_that("fit_decay_slopes windows correctly", {
 
 test_that("fit_decay_slopes warns once about near-zero bins and names the fix", {
     d <- .lowcov_fake()
-    res <- .collect_warnings(fit_decay_slopes(d, anchor_position = 0))
+    res <- .collect_warnings(fit_decay_slopes(d, anchor_position = 0,
+        filter_low_coverage = FALSE))
     expect_length(res$warnings, 1L)
     expect_s3_class(res$warnings[[1]], "cda_low_coverage_warning")
     expect_match(conditionMessage(res$warnings[[1]]),
         "filter_low_coverage_bins")
+})
+
+
+test_that("fit_decay_slopes removes near-zero bins by default", {
+    d <- .lowcov_fake()
+    expect_message(kept <- fit_decay_slopes(d, anchor_position = 0),
+        "Removed")
+    dropped <- suppressWarnings(fit_decay_slopes(d, anchor_position = 0,
+        filter_low_coverage = FALSE))
+    expect_lt(sum(kept$n_bins), sum(dropped$n_bins))
 })
 
 
@@ -99,7 +110,8 @@ test_that("fit_decay_slopes is silent after filter_low_coverage_bins", {
 
 test_that("filtering removes the leverage of near-zero bins on slopes", {
     d <- .lowcov_fake(G = 2, n = 4, effect = 0, seed = 5)
-    suppressWarnings(raw <- fit_decay_slopes(d, anchor_position = 0))
+    suppressWarnings(raw <- fit_decay_slopes(d, anchor_position = 0,
+        filter_low_coverage = FALSE))
     filt <- fit_decay_slopes(
         filter_low_coverage_bins(d, quiet = TRUE), anchor_position = 0)
     ## The generating slope is -1e-5 per bp. Zero bins at the far end pull

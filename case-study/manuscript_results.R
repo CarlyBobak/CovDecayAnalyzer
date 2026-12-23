@@ -182,7 +182,8 @@ readoff <- c(WT_DMSO = -3.77e-5, WT_GCV = -4.34e-5, F412V_DMSO = -3.75e-5,
     F412V_GCV = -3.99e-5)
 rec <- do.call(rbind, lapply(names(defs), function(dn) {
     d <- build_combined(defs[[dn]])
-    s <- as.data.frame(suppressWarnings(fit_decay_slopes(d, anchor)))
+    s <- as.data.frame(suppressWarnings(fit_decay_slopes(d, anchor,
+        filter_low_coverage = FALSE)))
     s$group <- factor(s$group, levels = grp_levels)
     m <- tapply(s$slope, s$group, mean)
     data.frame(definition = dn, group = grp_levels, mean_slope = as.numeric(m[grp_levels]),
@@ -196,7 +197,8 @@ for (dn in names(rmse)) put_sci(paste0("recovery_rmse_", dn), rmse[[dn]],
 for (r in seq_len(nrow(rec))) if (rec$definition[r] == "unique_redundant")
     put_sci(paste0("recovery_allbins_", rec$group[r]), rec$mean_slope[r],
         "definition unique+redundant, all bins, unfiltered")
-sl_all <- as.data.frame(suppressWarnings(fit_decay_slopes(cb, anchor)))
+sl_all <- as.data.frame(suppressWarnings(fit_decay_slopes(cb, anchor,
+    filter_low_coverage = FALSE)))
 sl_all$group <- factor(sl_all$group, levels = grp_levels)
 pw_all <- perm_table(sl_all)
 save_tab(pw_all[, c("g1", "g2", "Delta", "p_perm", "p_BH")],
@@ -220,10 +222,16 @@ put("lowcov_log_covered_min", min(cb$log_norm_cov[!flag]))
 put("lowcov_log_covered_max", max(cb$log_norm_cov[!flag]))
 lowpos <- sort(as.numeric(names(bin_count))); put("lowcov_positions", paste(lowpos, collapse = " "))
 
-fit_set <- function(d, window = NULL, label) {
-    l <- suppressWarnings(test_decay_slopes(d, anchor, window = window))
-    t2 <- suppressWarnings(test_decay_slopes_two_stage(d, anchor, window = window))
-    s <- as.data.frame(suppressWarnings(fit_decay_slopes(d, anchor, window = window)))
+## filt_lc = FALSE keeps the near-zero bins in the fit. The package filters
+## them by default; the "all bins, unfiltered" row exists to show what that
+## default prevents, so it has to opt out.
+fit_set <- function(d, window = NULL, label, filt_lc = TRUE) {
+    l <- suppressWarnings(test_decay_slopes(d, anchor, window = window,
+        filter_low_coverage = filt_lc))
+    t2 <- suppressWarnings(test_decay_slopes_two_stage(d, anchor, window = window,
+        filter_low_coverage = filt_lc))
+    s <- as.data.frame(suppressWarnings(fit_decay_slopes(d, anchor, window = window,
+        filter_low_coverage = filt_lc)))
     s$group <- factor(s$group, levels = grp_levels)
     m <- tapply(s$slope, s$group, mean)
     list(row = data.frame(analysis = label, lmm_F = l$F_stat, lmm_df1 = l$df1,
@@ -238,7 +246,7 @@ filt <- filter_low_coverage_bins(cb, quiet = TRUE)
 put("filter_removed", attr(filt, "n_removed"))
 fs <- list(
     window = fit_set(cb, win, "window 0-50 kb"),
-    unfiltered = fit_set(cb, NULL, "all bins, unfiltered"),
+    unfiltered = fit_set(cb, NULL, "all bins, unfiltered", filt_lc = FALSE),
     filtered = fit_set(filt, NULL, "all bins, filtered"))
 fit_tab <- do.call(rbind, lapply(fs, `[[`, "row"))
 save_tab(fit_tab, "tests-three-analyses.csv")
@@ -259,7 +267,8 @@ eps_tab <- do.call(rbind, lapply(eps_vals, function(e) {
     d$group <- factor(d$group, levels = grp_levels)
     do.call(rbind, lapply(c("window", "all bins"), function(f) {
         s <- suppressWarnings(as.data.frame(fit_decay_slopes(d, anchor,
-            window = if (f == "window") win else NULL)))
+            window = if (f == "window") win else NULL,
+            filter_low_coverage = FALSE)))
         m <- tapply(s$slope, factor(s$group, levels = grp_levels), mean)
         data.frame(epsilon = e, fit = f, group = grp_levels, mean_slope = as.numeric(m))
     }))
@@ -356,7 +365,8 @@ save_tab(sens, "sample-size-sensitivity.csv")
 ## ---- filter threshold and permutation pattern after filtering ----------
 thr_tab <- do.call(rbind, lapply(c(0.001, 0.01, 0.05, 0.1), function(th) {
     d <- filter_low_coverage_bins(cb, min_norm_cov = th, quiet = TRUE)
-    l <- suppressWarnings(test_decay_slopes(d, anchor))
+    l <- suppressWarnings(test_decay_slopes(d, anchor,
+        filter_low_coverage = FALSE))
     data.frame(min_norm_cov = th, removed = attr(d, "n_removed"),
         lmm_F = l$F_stat, lmm_p = l$p_value)
 }))

@@ -362,10 +362,12 @@ dropped$log_norm_cov[hit] <- log(0 + 1e-5)   # the loader's default epsilon
 sum(hit) / length(unique(dropped$sample))    # bins affected per sample
 ```
 
-Three bins out of twenty. Now refit:
+Three bins out of twenty. Refit, with the filter turned off, to see what
+those bins do:
 
 ```{r dropout-test}
-res_drop <- test_decay_slopes(dropped, anchor_position = 1000)
+res_drop <- test_decay_slopes(dropped, anchor_position = 1000,
+                              filter_low_coverage = FALSE)
 c(F_stat = res_drop$F_stat, p_value = res_drop$p_value)
 ```
 
@@ -374,25 +376,33 @@ fit is simply being driven by twelve extreme points. The per-sample slopes
 show what happened:
 
 ```{r dropout-slopes}
-fit_decay_slopes(dropped, anchor_position = 1000)
+fit_decay_slopes(dropped, anchor_position = 1000,
+                 filter_low_coverage = FALSE)
 ```
 
 Every slope has been pulled toward a common steep value, and the group
 separation is nearly gone.
 
-The package warns about this automatically, which is the message printed
-above the result. `filter_low_coverage_bins()` removes the offending bins:
+This is why the bins are removed by default. Refit without
+`filter_low_coverage = FALSE`:
 
 ```{r filter}
-cleaned <- filter_low_coverage_bins(dropped)
-res_clean <- test_decay_slopes(cleaned, anchor_position = 1000)
+res_clean <- test_decay_slopes(dropped, anchor_position = 1000)
 c(F_stat = res_clean$F_stat, p_value = res_clean$p_value)
 ```
 
-The effect is back. The default threshold is `min_norm_cov = 0.05`, that is,
-5% of the sample median; raise or lower it with the argument. Filtering is
-not automatic because dropping bins is an analysis decision, and a decision
-you should state.
+The effect is back, and a message reports how many bins were removed. The
+threshold is 5% of the sample median. `filter_low_coverage_bins()` applies
+the same rule as a separate step, with `min_norm_cov` to change the
+threshold and the removed bins recorded in an attribute:
+
+```{r filter-explicit}
+cleaned <- filter_low_coverage_bins(dropped)
+attr(cleaned, "n_removed")
+```
+
+Turn the default off when you want the unfiltered fit, as above, or when
+you have already filtered and want the count to come from one place.
 
 ## Choosing a window
 

@@ -182,9 +182,10 @@ fit_decay_slopes(combined, anchor_position = 1000)
 ```
 
 The first reports that nothing was removed, so this dataset has no
-near-zero-coverage problem. On real data it frequently does, and that is the
-single most common reason a decay test fails to reject when it should;
-`vignette("intro", package = "CovDecayAnalyzer")` works through a case.
+near-zero-coverage problem. On real data it frequently does. The tests
+remove such bins before fitting and report how many, so this check tells you
+in advance how much of your data that is; `vignette("intro", package =
+"CovDecayAnalyzer")` works through a case where it is most of the signal.
 
 The second shows four per-sample slopes that cleanly separate by group. If
 one sample disagreed with the rest of its group, you would want to know that

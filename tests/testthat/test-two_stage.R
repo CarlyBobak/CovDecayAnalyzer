@@ -123,7 +123,8 @@ test_that("Welch variant agrees with the simulation's two-stage arm", {
 test_that("two-stage test warns once about near-zero bins", {
     d <- .lowcov_fake()
     res <- .collect_warnings(
-        test_decay_slopes_two_stage(d, anchor_position = 0))
+        test_decay_slopes_two_stage(d, anchor_position = 0,
+            filter_low_coverage = FALSE))
     expect_length(res$warnings, 1L)
     expect_s3_class(res$warnings[[1]], "cda_low_coverage_warning")
     clean <- .collect_warnings(test_decay_slopes_two_stage(
