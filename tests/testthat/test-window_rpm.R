@@ -463,3 +463,89 @@ test_that("facet_scales is settable and defaults to free_y", {
         plot_window_rpm(rpm, test = "none",
             facet_scales = "fixed"))$layout$facet_params$free$y)
 })
+
+
+test_that("the default fill is one grey, and a palette maps it", {
+    dir <- .tmpdir()
+    rpm <- compute_window_rpm(.flat_meta(dir), anchor = 1000,
+        windows = .w3)
+
+    mono <- plot_window_rpm(rpm, test = "none")
+    ## No fill aesthetic mapped, and no discrete fill scale added.
+    expect_false("fill" %in% names(mono$layers[[1]]$mapping))
+    expect_false("fill" %in% names(mono$mapping))
+    expect_false(any(vapply(mono$scales$scales,
+        function(s) "fill" %in% s$aesthetics, logical(1))))
+    expect_equal(mono$layers[[1]]$aes_params$fill, "grey80")
+
+    coloured <- plot_window_rpm(rpm, test = "none", palette = "okabe_ito")
+    expect_true("fill" %in% names(coloured$mapping))
+    expect_true(any(vapply(coloured$scales$scales,
+        function(s) "fill" %in% s$aesthetics, logical(1))))
+    expect_null(coloured$layers[[1]]$aes_params$fill)
+})
+
+
+test_that("palette is validated", {
+    dir <- .tmpdir()
+    rpm <- compute_window_rpm(.flat_meta(dir), anchor = 1000,
+        windows = .w3)
+    expect_error(plot_window_rpm(rpm, test = "none", palette = 1),
+        "palette")
+    expect_error(plot_window_rpm(rpm, test = "none",
+        palette = c("okabe_ito", "Set2")), "palette")
+})
+
+
+test_that("by_window returns one titled plot per window", {
+    dir <- .tmpdir()
+    rpm <- compute_window_rpm(.flat_meta(dir), anchor = 1000,
+        windows = .w3)
+    panels <- plot_window_rpm(rpm, contrasts = list(c("A", "B")),
+        by_window = TRUE)
+
+    expect_type(panels, "list")
+    expect_equal(names(panels), levels(rpm$window))
+    expect_true(all(vapply(panels, ggplot2::is_ggplot, logical(1))))
+
+    for (w in names(panels)) {
+        q <- panels[[w]]
+        ## No facet left, and the window name has moved into the title.
+        expect_equal(q$labels$title, w)
+        ## Each panel holds only its own window's rows, in the plot data
+        ## and in every layer that carried data of its own. A layer's data
+        ## is a reference object shared between plots unless each plot is
+        ## built separately, so the emptiness check is the point here: the
+        ## sharing bug drains these frames rather than mislabelling them.
+        expect_equal(unique(as.character(q$data$window)), w)
+        for (L in q$layers) {
+            d <- L$data
+            if (is.data.frame(d) && "window" %in% names(d)) {
+                expect_gt(nrow(d), 0L)
+                expect_equal(unique(as.character(d$window)), w)
+            }
+        }
+        ## The brackets, their labels and the headroom all survive.
+        geoms <- vapply(q$layers, function(L) class(L$geom)[1], character(1))
+        expect_true(all(c("GeomSegment", "GeomText", "GeomBlank") %in% geoms))
+        ## The attached table is this window's contrast rows.
+        ctab <- attr(q, "contrasts")
+        expect_equal(nrow(ctab), 1L)
+        expect_equal(as.character(ctab$window), w)
+        expect_silent(invisible(ggplot2::ggplot_build(q)))
+    }
+
+    ## The faceted plot is unchanged, and carries every window's rows.
+    faceted <- plot_window_rpm(rpm, contrasts = list(c("A", "B")))
+    expect_true(ggplot2::is_ggplot(faceted))
+    expect_equal(nrow(attr(faceted, "contrasts")), length(panels))
+})
+
+
+test_that("by_window is validated", {
+    dir <- .tmpdir()
+    rpm <- compute_window_rpm(.flat_meta(dir), anchor = 1000,
+        windows = .w3)
+    expect_error(plot_window_rpm(rpm, test = "none", by_window = "yes"),
+        "by_window")
+})

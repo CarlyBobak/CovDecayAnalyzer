@@ -720,13 +720,21 @@ test_window_rpm <- function(rpm_table,
 #'   difference between windows legible at the cost of within-window
 #'   detail.
 #' @param show_points Logical. Overlay per-sample points.
-#' @param palette Character scalar. `"okabe_ito"` (the default) uses the
-#'   package's colorblind-safe palette; a Brewer palette name uses that
-#'   scale instead. The fill repeats the x axis labels, so no legend is
-#'   drawn; add one with `+ theme(legend.position = "right")`.
+#' @param palette Character scalar or `NULL`. `NULL`, the default, fills
+#'   every bar the same grey. The groups are already named on the x axis,
+#'   and a colour key here would not line up with the decay plots, where
+#'   `labels` can put the same group at a different palette position. Name
+#'   `"okabe_ito"` for the package's colorblind-safe palette, or a Brewer
+#'   palette for that scale. The fill repeats the x axis labels, so no
+#'   legend is drawn; add one with `+ theme(legend.position = "right")`.
+#' @param by_window Logical. `FALSE`, the default, returns one faceted
+#'   plot. `TRUE` returns a named list of one plot per window, each
+#'   titled with the window name and carrying only that window's
+#'   comparison rows, for figures whose panels are assembled separately.
 #'
 #' @return A ggplot object, with the comparison table attached as
-#'   `attr(p, "contrasts")`.
+#'   `attr(p, "contrasts")`. With `by_window = TRUE`, a named list of such
+#'   objects, one per window, in window order.
 #'
 #' @seealso [compute_window_rpm()], [test_window_rpm()].
 #'
@@ -753,9 +761,14 @@ test_window_rpm <- function(rpm_table,
 #'     labels = c("WT-GCV" = "Untreated", "WT+GCV" = "Ganciclovir")
 #' )
 #'
+#' ## One plot per window, to save or arrange separately.
+#' panels <- plot_window_rpm(rpm, contrasts = list(c("WT-GCV", "WT+GCV")),
+#'                           by_window = TRUE)
+#' names(panels)
+#'
 #' @importFrom ggplot2 ggplot aes geom_col geom_errorbar geom_jitter
 #'   geom_segment geom_text facet_wrap labs theme_minimal theme
-#'   element_text expand_limits
+#'   element_text ggtitle geom_blank
 #' @importFrom stats sd
 #' @export
 plot_window_rpm <- function(rpm_table,
@@ -768,7 +781,8 @@ plot_window_rpm <- function(rpm_table,
                             p_adjust_by = c("window", "all"),
                             facet_scales = c("free_y", "fixed"),
                             show_points = TRUE,
-                            palette = "okabe_ito") {
+                            palette = NULL,
+                            by_window = FALSE) {
     test <- match.arg(test)
     value <- match.arg(value)
     facet_scales <- match.arg(facet_scales)
@@ -787,6 +801,15 @@ plot_window_rpm <- function(rpm_table,
     if (!is.logical(show_points) || length(show_points) != 1L ||
         is.na(show_points)) {
         stop("`show_points` must be TRUE or FALSE.")
+    }
+    if (!is.logical(by_window) || length(by_window) != 1L ||
+        is.na(by_window)) {
+        stop("`by_window` must be TRUE or FALSE.")
+    }
+    if (!is.null(palette) &&
+        (!is.character(palette) || length(palette) != 1L)) {
+        stop(paste0("`palette` must be a single character string, or NULL ",
+            "for the monochrome default."))
     }
 
     dat <- as.data.frame(rpm_table)
@@ -830,61 +853,120 @@ plot_window_rpm <- function(rpm_table,
             test = test, p_adjust = p_adjust, p_adjust_by = p_adjust_by)
     }
 
-    p <- ggplot2::ggplot(summ,
-            ggplot2::aes(x = .data$.group, y = .data$mean_rpm,
-                fill = .data$.group)) +
-        ggplot2::geom_col(width = 0.7, colour = "black", linewidth = 0.3) +
-        ggplot2::geom_errorbar(
-            ggplot2::aes(ymin = pmax(0, .data$mean_rpm - .data$sem),
-                ymax = .data$mean_rpm + .data$sem),
-            width = 0.2, na.rm = TRUE)
-    if (show_points) {
-        p <- p + ggplot2::geom_jitter(
-            data = dat,
-            ggplot2::aes(x = .data$.group, y = .data$.value),
-            inherit.aes = FALSE, width = 0.12, height = 0,
-            size = 1.6, alpha = 0.8)
-    }
-    p <- p +
-        ggplot2::facet_wrap(~window, scales = facet_scales) +
-        .palette_scale(palette, nlevels(dat$.group), aesthetic = "fill") +
-        ggplot2::labs(x = NULL, y = .VALUE_LABELS[[value]], fill = NULL) +
-        ggplot2::theme_minimal(base_size = 14) +
-        ggplot2::theme(
-            axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
-            ## The x axis already names every group, so a fill legend
-            ## would repeat it.
-            legend.position = "none"
-        )
+    mono <- is.null(palette)
 
+    ## Bracket geometry is computed once, over every window, so that the
+    ## per-window plots annotate exactly what the faceted one does.
+    br <- NULL
+    headroom <- NULL
     if (!is.null(ctab) && nrow(ctab) > 0L) {
         br <- .bracket_positions(dat, summ, ctab, levels(dat$.group))
-        if (nrow(br) > 0L) {
+        if (nrow(br) == 0L) {
+            br <- NULL
+        } else {
             ## Headroom per panel, so a free y scale still clears the
             ## topmost bracket label in each one.
-            head <- do.call(rbind, lapply(split(br, br$window), function(d)
-                data.frame(window = d$window[1], y = max(d$y) * 1.06)))
-            head$window <- factor(as.character(head$window),
+            headroom <- do.call(rbind, lapply(split(br, br$window),
+                function(d) data.frame(window = d$window[1],
+                    y = max(d$y) * 1.06)))
+            headroom$window <- factor(as.character(headroom$window),
                 levels = levels(dat$window))
-            p <- p +
+        }
+    }
+
+    ## Each plot is assembled from scratch. A ggplot's layers are reference
+    ## objects, so building one plot and editing copies of it would have
+    ## every copy share, and overwrite, one set of layer data.
+    assemble <- function(summ_i, dat_i, br_i, head_i, title) {
+        ## Monochrome unless a palette is named. Groups are already
+        ## labelled on the x axis, and a colour key here would not line up
+        ## with the decay plots, where the same group can sit at a
+        ## different palette position.
+        q <- if (mono) {
+            ggplot2::ggplot(summ_i,
+                ggplot2::aes(x = .data$.group, y = .data$mean_rpm)) +
+            ggplot2::geom_col(width = 0.7, fill = "grey80",
+                colour = "black", linewidth = 0.3)
+        } else {
+            ggplot2::ggplot(summ_i,
+                ggplot2::aes(x = .data$.group, y = .data$mean_rpm,
+                    fill = .data$.group)) +
+            ggplot2::geom_col(width = 0.7, colour = "black",
+                linewidth = 0.3)
+        }
+        q <- q +
+            ggplot2::geom_errorbar(
+                ggplot2::aes(ymin = pmax(0, .data$mean_rpm - .data$sem),
+                    ymax = .data$mean_rpm + .data$sem),
+                width = 0.2, na.rm = TRUE)
+        if (show_points) {
+            q <- q + ggplot2::geom_jitter(
+                data = dat_i,
+                ggplot2::aes(x = .data$.group, y = .data$.value),
+                inherit.aes = FALSE, width = 0.12, height = 0,
+                size = 1.6, alpha = 0.8)
+        }
+        if (is.null(title)) {
+            q <- q + ggplot2::facet_wrap(~window, scales = facet_scales)
+        } else {
+            q <- q + ggplot2::ggtitle(title)
+        }
+        if (!mono) {
+            q <- q + .palette_scale(palette, nlevels(dat$.group),
+                aesthetic = "fill")
+        }
+        q <- q +
+            ggplot2::labs(x = NULL, y = .VALUE_LABELS[[value]],
+                fill = NULL) +
+            ggplot2::theme_minimal(base_size = 14) +
+            ggplot2::theme(
+                axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
+                ## The x axis already names every group, so a fill legend
+                ## would repeat it.
+                legend.position = "none"
+            )
+        if (!is.null(br_i) && nrow(br_i) > 0L) {
+            q <- q +
                 ggplot2::geom_segment(
-                    data = br, inherit.aes = FALSE,
+                    data = br_i, inherit.aes = FALSE,
                     ggplot2::aes(x = .data$x1, xend = .data$x2,
                         y = .data$y, yend = .data$y),
                     linewidth = 0.3) +
                 ggplot2::geom_text(
-                    data = br, inherit.aes = FALSE,
+                    data = br_i, inherit.aes = FALSE,
                     ggplot2::aes(x = (.data$x1 + .data$x2) / 2,
                         y = .data$y, label = .data$label),
-                    vjust = -0.4, size = 3) +
-                ggplot2::geom_blank(
-                    data = head, inherit.aes = FALSE,
-                    ggplot2::aes(x = 1, y = .data$y))
+                    vjust = -0.4, size = 3)
         }
+        if (!is.null(head_i) && nrow(head_i) > 0L) {
+            q <- q + ggplot2::geom_blank(
+                data = head_i, inherit.aes = FALSE,
+                ggplot2::aes(x = 1, y = .data$y))
+        }
+        q
     }
 
-    attr(p, "contrasts") <- ctab
-    p
+    if (!by_window) {
+        p <- assemble(summ, dat, br, headroom, title = NULL)
+        attr(p, "contrasts") <- ctab
+        return(p)
+    }
+
+    ## One plot per window, each titled with the window name since the
+    ## facet strip is gone, and carrying that window's comparison rows.
+    wins <- levels(dat$window)
+    keep <- function(d, w) {
+        if (is.null(d)) return(NULL)
+        d[as.character(d$window) == w, , drop = FALSE]
+    }
+    out <- lapply(wins, function(w) {
+        q <- assemble(keep(summ, w), keep(dat, w), keep(br, w),
+            keep(headroom, w), title = w)
+        if (!is.null(ctab)) attr(q, "contrasts") <- keep(ctab, w)
+        q
+    })
+    names(out) <- wins
+    out
 }
 
 

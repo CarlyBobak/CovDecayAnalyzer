@@ -24,6 +24,13 @@
 * A sample whose library size is missing or non-positive gets an `NA` rpm
   and a warning naming it, rather than failing the run. `mean_cov` and
   `approx_reads` are unaffected.
+* `plot_window_rpm()` draws every bar the same grey unless `palette` names
+  one. The groups are already on the x axis, and a colour key here can
+  disagree with the decay plots, where `labels` may put the same group at a
+  different palette position.
+* `plot_window_rpm(by_window = TRUE)` returns a named list of one plot per
+  window, each titled with the window name and carrying only that window's
+  comparison rows, for figures whose panels are saved separately.
 * These three functions are descriptive. They report depth and annotate
   comparisons; they do not test the decay hypothesis, and the package's
   simulation work does not characterize them. `test_decay_slopes()` remains

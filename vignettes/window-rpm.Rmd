@@ -233,6 +233,29 @@ recomputing them:
 head(attr(plot_window_rpm(rpm, contrasts = contrasts), "contrasts"), 2)
 ```
 
+## Colour
+
+Every bar is the same grey by default. The groups are named on the x axis,
+so a colour key here carries no information the reader does not already
+have, and it can disagree with the decay plots, where `labels` may put the
+same group at a different palette position. Pass `palette = "okabe_ito"`
+for the package's colorblind-safe palette, or a Brewer palette name, when
+the figure needs colour.
+
+## One file per window
+
+`by_window = TRUE` returns a named list of one plot per window instead of
+one faceted plot. Each carries that window's comparison rows and a title in
+place of the facet strip, which is what you want when the panels are saved
+separately and assembled in a figure:
+
+```{r by-window}
+panels <- plot_window_rpm(rpm, contrasts = contrasts, labels = display,
+                          by_window = TRUE)
+names(panels)
+panels[["proximal"]]
+```
+
 # Reading the result
 
 In the shipped data the two groups differ in decay rate by construction.

@@ -15,7 +15,8 @@ plot_window_rpm(
   p_adjust_by = c("window", "all"),
   facet_scales = c("free_y", "fixed"),
   show_points = TRUE,
-  palette = "okabe_ito"
+  palette = NULL,
+  by_window = FALSE
 )
 }
 \arguments{
@@ -63,14 +64,23 @@ detail.}
 
 \item{show_points}{Logical. Overlay per-sample points.}
 
-\item{palette}{Character scalar. \code{"okabe_ito"} (the default) uses the
-package's colorblind-safe palette; a Brewer palette name uses that
-scale instead. The fill repeats the x axis labels, so no legend is
-drawn; add one with \code{+ theme(legend.position = "right")}.}
+\item{palette}{Character scalar or \code{NULL}. \code{NULL}, the default, fills
+every bar the same grey. The groups are already named on the x axis,
+and a colour key here would not line up with the decay plots, where
+\code{labels} can put the same group at a different palette position. Name
+\code{"okabe_ito"} for the package's colorblind-safe palette, or a Brewer
+palette for that scale. The fill repeats the x axis labels, so no
+legend is drawn; add one with \code{+ theme(legend.position = "right")}.}
+
+\item{by_window}{Logical. \code{FALSE}, the default, returns one faceted
+plot. \code{TRUE} returns a named list of one plot per window, each
+titled with the window name and carrying only that window's
+comparison rows, for figures whose panels are assembled separately.}
 }
 \value{
 A ggplot object, with the comparison table attached as
-\code{attr(p, "contrasts")}.
+\code{attr(p, "contrasts")}. With \code{by_window = TRUE}, a named list of such
+objects, one per window, in window order.
 }
 \description{
 Faceted bar plot of mean RPM per group in each window, with standard
@@ -110,6 +120,11 @@ plot_window_rpm(
     contrasts = list(c("WT-GCV", "WT+GCV")),
     labels = c("WT-GCV" = "Untreated", "WT+GCV" = "Ganciclovir")
 )
+
+## One plot per window, to save or arrange separately.
+panels <- plot_window_rpm(rpm, contrasts = list(c("WT-GCV", "WT+GCV")),
+                          by_window = TRUE)
+names(panels)
 
 }
 \seealso{
