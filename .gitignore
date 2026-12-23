@@ -37,6 +37,7 @@ case-study/*_cache/
 !**/README.md
 !NEWS.md
 !LICENSE.md
+!inst/hpc-install-notes.md
 /paper/
 /session-logs/
 

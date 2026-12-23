@@ -2,26 +2,20 @@
 
 Coverage decay analysis around viral genome anchor positions, developed
 for Human Cytomegalovirus (HCMV) TB40/E analyses of read coverage around
-the lytic origin of replication (OriLyt) and at genome start and end
-positions. The methods generalize to any linear reference genome with a
-defined anchor coordinate.
+the lytic origin of replication (oriLyt) and at genome start and end
+positions.
 
 ## What the package does
 
-Given per-base sequencing coverage input, the package:
+It bins and median-normalizes per-base coverage, fits a log-linear decay
+slope against distance from an anchor you supply, and compares those
+slopes across treatment groups with a linear mixed-effects model, testing
+the distance-by-group interaction with a Kenward-Roger F and following up
+with pairwise slope contrasts from emmeans.
 
-1. Bins and median-normalizes coverage per sample.
-2. Fits log-linear decay slopes with distance from a user-supplied
-   anchor position (OriLyt, genome start, genome end, or arbitrary
-   coordinate).
-3. Compares slopes across treatment groups using a linear mixed-effects
-   model with a Kenward-Roger small-sample F test for the
-   distance-by-group interaction, and pairwise slope contrasts via
-   emmeans.
-4. Assesses whether the observed group difference is stronger than
-   would be expected at a random genomic position by building a null
-   distribution of interaction F-statistics from random anchors and
-   reporting an empirical p-value.
+It also asks whether the group difference is specific to that anchor,
+by refitting at random genomic positions and comparing the observed F
+to the null they produce.
 
 ## Installation
 
@@ -34,251 +28,27 @@ remotes::install_github("CarlyBobak/CovDecayAnalyzer")
 
 ## Installation on an HPC cluster
 
-Installing from source on a cluster compiles a lot of C++ and can take
-the better part of an hour. The package itself has no compiled code; the
-cost is in the dependency tree, which is 53 packages, 23 of them with
-compiled code. Most of the time goes to `RcppEigen`, which `lme4` lists
-under `LinkingTo` and which must therefore be installed even though only
-its headers are used, and to `stringi`, which arrives through
-`pbkrtest`. None of it is removable: `lme4`, `lmerTest` and `pbkrtest`
-are the primary test.
+Three things make source installs on HPC slow or prone to failure.
 
-Throughout this section, blocks marked `bash` are typed at the shell
-prompt and blocks marked `r` at the R console (`>`). `Rscript` is a
-shell command: it starts R, runs the code it is given, and exits.
+**Compile time.** The dependency tree pulls in `RcppEigen`, `stringi`
+and `RcppArmadillo`. A full source build runs close to an hour. If your
+cluster's module system provides an R built against Posit Package
+Manager, use it. Otherwise set `HTTPUserAgent` and `repos` in
+`~/.Rprofile` so the repository serves binaries. See
+`inst/hpc-install-notes.md` for the template.
 
-Before anything else, check whether your cluster already provides the
-stack. A site library beats everything below.
+**Login vs compute node.** Compute nodes on many clusters have no
+outbound internet. Install from the login node when binaries are
+configured; it is mostly downloading. Use a compute node only when you
+must compile and it has internet.
 
-```bash
-module avail R
-module spider r-lme4
-```
+**Interrupted installs.** An interrupted install leaves `00LOCK-*`
+directories that make later attempts fail with unrelated-looking
+errors. Remove them before retrying.
 
-### Install binaries instead of compiling
-
-This is the one change worth making. Point R at a binary CRAN
-repository, which serves prebuilt Linux packages instead of source.
-First identify the distribution:
-
-```bash
-. /etc/os-release; echo "$ID $VERSION_ID"
-```
-
-Then map it to the repository's identifier, which is not always the
-distribution's own name. On Ubuntu and Debian it is the release
-codename; on Red Hat family systems it is not:
-
-| Distribution | Identifier |
-|:---|:---|
-| Ubuntu 22.04 / 24.04 | `jammy` / `noble` |
-| Debian 12 / 13 | `bookworm` / `trixie` |
-| RHEL 8, Rocky 8, Alma 8 | `centos8` |
-| RHEL 9, Rocky 9, Alma 9 | `rhel9` |
-| SLES 15 SP6+ | `opensuse156` |
-| anything else, glibc 2.28+ | `manylinux_2_28` |
-
-The authoritative list, including which identifiers currently have
-binaries, is the setup page at <https://packagemanager.posit.co>.
-
-Then, in `~/.Rprofile` on the cluster, substituting your identifier:
-
-```r
-options(
-  repos = c(P3M = "https://packagemanager.posit.co/cran/__linux__/centos8/latest"),
-  HTTPUserAgent = sprintf(
-    "R/%s R (%s)",
-    getRversion(),
-    paste(getRversion(), R.version$platform, R.version$arch, R.version$os)
-  ),
-  Ncpus = 8
-)
-```
-
-The `HTTPUserAgent` line is not optional on a cluster. The repository
-decides whether to serve a binary or source from the User-Agent header,
-and only R built by Posit sets a usable one by default. An R from a
-distribution package or built from source, which is what module systems
-usually provide, will be served source packages and compile the entire
-tree despite the repository being set correctly.
-
-Confirm both options are live before installing anything:
-
-```bash
-Rscript -e 'getOption("repos"); getOption("HTTPUserAgent")'
-```
-
-A user `~/.Rprofile` is skipped when R is started with `--vanilla`, is
-overridden by a project-level `.Rprofile`, and is overridden by `renv`,
-which manages `repos` itself.
-
-The proof that it worked is in the install log: each package should
-report
-
-```
-* installing *binary* package 'RcppEigen' ...
-```
-
-If it says `*source*` instead, either the User-Agent is not set or the
-identifier in the URL does not match the distribution.
-
-Two limits remain even when it is working. The binaries are CRAN only,
-so `BiocParallel` still builds from source, though its compiled
-component is small. And not every CRAN package is built for every
-distribution and R version. A portable `manylinux` build is available
-for distributions not served directly.
-
-### Build on a compute node, not a login node
-
-Compiling `RcppEigen` peaks at a few GB of memory. Under a login node's
-memory cap it swaps, which is the usual reason an install appears to
-stall for half an hour.
-
-```bash
-srun --mem=8G --cpus-per-task=4 --time=1:00:00 --pty bash
-```
-
-Setting `Ncpus` above parallelizes across packages and is worth doing.
-Parallel `make` within a package is not: the slow file is a single
-translation unit, so `-j` does nothing for it.
-
-Two caveats pull the other way. When binaries are working there is
-almost nothing to compile, so a login node is a reasonable place to
-install: it is downloading and unpacking, not building. And compute
-nodes on many clusters have **no outbound internet**, so a download
-started there fails with `All download methods failed` however correct
-the repository configuration is. If that happens, install from the
-login node and reserve the compute node for the analysis itself.
-
-### Known installation blockers
-
-Two failures that look like something else.
-
-**`BiocParallel` fails to compile against recent `BH`.** `BH` 1.93.0-1
-ships Boost 1.93, which changed a `construct_n` signature.
-`BiocParallel` carries a patched header set targeting Boost 1.87, so
-the build dies with `mismatched types 'SegmentManager*' and 'long
-unsigned int'`. `BiocParallel` 1.44.0 in Bioconductor 3.22 carries the
-same patch, so moving to a newer Bioconductor release does not help.
-Install a `BH` that works, then `BiocParallel`, then everything else:
-
-```bash
-Rscript -e 'install.packages("BH", repos = "https://packagemanager.posit.co/cran/__linux__/centos8/2026-10-15"); packageVersion("BH")'
-Rscript -e 'install.packages("BiocManager"); BiocManager::install("BiocParallel", update = FALSE, ask = FALSE)'
-```
-
-`BH` 1.90.0-1 and 1.87.0-1 both work. Pass `upgrade = "never"` to
-later installs so nothing quietly restores 1.93.
-
-**A stale lock makes healthy packages look broken.** An interrupted
-install leaves `00LOCK-<package>` behind, and every package downstream
-of the locked one then fails too. The symptom is a list of unrelated
-failures:
-
-```
-installation of 4 packages failed:
-  'RcppArmadillo', 'forecast', 'doBy', 'pbkrtest'
-```
-
-That is one lock on `RcppArmadillo`, not four broken packages:
-`pbkrtest` imports `doBy`, which imports `forecast`, which links to
-`RcppArmadillo`. Clear the locks and re-run before investigating
-anything else. See *Recovering from an interrupted install* below.
-
-That chain is also why the dependency tree is so heavy. A
-time-series forecasting package and a linear algebra backend are hard
-requirements of a Kenward-Roger test, by way of `doBy`.
-
-Install dependencies with the default, or explicitly first. Passing
-`dependencies = TRUE` to `install_local()` or `install_github()` pulls
-`Suggests` recursively and drags in packages this one never loads.
-
-### If binaries are unavailable
-
-Lower the optimization level for the one-time build:
-
-```bash
-mkdir -p ~/.R
-printf 'CXXFLAGS = -O1 -g0 -pipe\nCXX17FLAGS = -O1 -g0 -pipe\n' >> ~/.R/Makevars
-```
-
-Remove those lines once the install finishes. They apply to every
-package built afterwards, and `lme4` compiled at `-O1` makes every
-model fit slower.
-
-### Reproducing the manuscript's package versions
-
-`simulations/renv.lock` records the exact versions every published
-number was computed with, including `lme4` 1.1-37, `emmeans` 1.11.2-8
-and `pbkrtest` 0.5.5 under R 4.5.1. A fresh install today gets
-considerably newer versions of the first two.
-
-Restoring that lockfile on another machine is harder than it looks, and
-is only worth attempting when numbers must match the paper exactly:
-
-- The lockfile is a snapshot of one library accumulated over time, so
-  no single dated CRAN snapshot supplies all of it. Some versions are
-  older than any given snapshot and some are newer, and the ones that
-  are newer cannot be fetched from the CRAN archive at all.
-- It is the lockfile of the *simulations* project, so it carries
-  `targets` and `igraph`. `igraph` needs the `glpk-devel` system
-  library, which usually means an administrator.
-- renv's own pinned version may not exist in the snapshot being used.
-
-Restore only what the package imports, which avoids all three:
-
-```bash
-export RENV_CONFIG_REPOS_OVERRIDE="https://packagemanager.posit.co/cran/__linux__/centos8/<date>"
-Rscript -e 'renv::restore(packages = c("lme4","lmerTest","pbkrtest","emmeans",
-                                       "data.table","tibble","ggplot2","BiocParallel"))'
-```
-
-`RENV_CONFIG_REPOS_OVERRIDE` is needed because a project `.Rprofile`
-replaces the user one, so the `repos` set in `~/.Rprofile` is not in
-effect inside an renv project.
-
-For ordinary analysis, current versions are fine: the test suite passes
-against them. Use the lockfile when a result is going next to a
-published figure.
-
-### Compiler warnings are expected
-
-A source install prints pages of `-Wignored-attributes` warnings naming
-`Eigen` template types and `fastLm.cpp`. They come from Eigen's
-vectorized types under GCC, appear in every `RcppEigen` build, and are
-not a sign of a problem. To tell a slow compile from a stalled one,
-check that the compiler is still using CPU:
-
-```bash
-ps -u $USER -o pid,etime,pcpu,rss,comm | grep cc1plus
-```
-
-Near 100% CPU means it is working. Near zero, with resident memory in
-the gigabytes, means it is swapping.
-
-### Recovering from an interrupted install
-
-Interrupting a source install leaves a lock directory behind, and the
-next attempt fails with `ERROR: failed to lock directory`. Clear them
-before retrying.
-
-Interrupting the install returns you to the R console, so quit R first.
-At the `>` prompt:
-
-```r
-.libPaths()[1]      # note this path
-q(save = "no")
-```
-
-Then, at the shell prompt, using the path printed above:
-
-```bash
-ls -d /path/to/library/00LOCK* 2>/dev/null && rm -rf /path/to/library/00LOCK*
-```
-
-Packages that finished installing before the interruption are kept and
-are skipped on the next attempt, so nothing is lost by stopping a slow
-build and restarting it with binaries configured.
+Further notes on `BiocParallel`/`BH` version pinning, compiler
+warnings, reproducing the manuscript's renv lockfile, and recovery from
+a stuck install live in `inst/hpc-install-notes.md`.
 
 ## Input data
 
@@ -287,9 +57,8 @@ columns are `position`, `unique_top_cov`, `unique_bot_cov`,
 `redundant_top_cov`, and `redundant_bot_cov`. Any additional columns
 are permitted and ignored.
 
-The package does not assume any particular on-disk layout. You tell
-it where each sample's file lives via a `coverage_file` column in
-your sample metadata table:
+Put the files wherever you want. A `coverage_file` column in your
+sample metadata table says where each one is:
 
 ```r
 meta <- data.frame(
@@ -316,15 +85,12 @@ meta$coverage_file <- breseq_coverage_paths(
 )
 ```
 
-For any other tool or layout, populate `coverage_file` however you
-like (`list.files()`, `file.path()`, a lookup table, etc.).
+For anything else, fill in `coverage_file` however you like.
 
-## Trying the pipeline on shipped example data
+## Try it
 
-The package ships four simulated samples in `inst/extdata/` with a
-deliberately strong group difference in decay rate, so a first-time
-user can verify the pipeline works end-to-end before pointing it at
-real data:
+Four simulated samples ship in `inst/extdata/`, with a strong group
+difference in decay rate:
 
 ```r
 library(CovDecayAnalyzer)
@@ -342,20 +108,18 @@ combined <- load_all_samples(
     genome_length   = 2000
 )
 
-## Visual: two clearly separated decay curves
 plot_coverage_decay(combined, anchor_position = 1000, window = 1000)
 
-## Formal test: strongly significant distance x group interaction
 res <- test_decay_slopes(combined, anchor_position = 1000)
 res
 ```
 
-## Minimal example on real data
+## Example workflow
 
 ```r
 library(CovDecayAnalyzer)
 
-## 1. Build metadata with a coverage_file column
+## Metadata with a coverage_file column
 meta <- data.frame(
     sample = c("s1", "s2", "s3", "s4"),
     group  = c("A", "A", "B", "B")
@@ -365,20 +129,20 @@ meta$coverage_file <- breseq_coverage_paths(
     base_dir     = "/path/to/breseq/output"
 )
 
-## 2. Read and normalize
+## Read and normalize
 combined <- load_all_samples(
     sample_metadata = meta,
     bin_size        = 1000,
     genome_length   = 238080
 )
 
-## 3. Set the anchor for YOUR reference assembly. There is no default.
+## Set the anchor for YOUR reference assembly. There is no default.
 ##    oriLyt sits at a different coordinate in every HCMV assembly;
 ##    coordinates near 93000 derive from AD169 numbering (GenBank X17403)
 ##    and are wrong here. See oriLyt_anchor() for the verified registry.
 anchor <- oriLyt_anchor("TB40E5_JPK_MS_man")   # 140000 bp
 
-## 4. Diagnostic per-sample slopes
+## Diagnostic per-sample slopes
 slopes <- fit_decay_slopes(
     combined,
     anchor_position = anchor,
@@ -386,7 +150,7 @@ slopes <- fit_decay_slopes(
 )
 plot_decay_slopes(slopes)
 
-## 5. Formal group comparison (LMM + Kenward-Roger F)
+## Group comparison (LMM + Kenward-Roger F)
 res <- test_decay_slopes(
     combined,
     anchor_position = anchor,
@@ -395,7 +159,7 @@ res <- test_decay_slopes(
 res              # prints F, p, per-group slopes, pairwise contrasts
 res$pairwise     # Tukey-adjusted pairwise slope contrasts
 
-## 6. Anchor-specificity test
+## Anchor-specificity test
 sig <- test_decay_significance(
     combined,
     anchor_position = anchor,
@@ -418,7 +182,7 @@ the package; none need data you do not have.
 | Vignette | What it covers |
 |:---|:---|
 | `vignette("quickstart")` | Coverage files to a group test, in five steps |
-| `vignette("intro")` | The full workflow, and the checks that decide whether a result is reportable |
+| `vignette("intro")` | The full workflow, and how to decide whether to trust a result |
 | `vignette("sample-size")` | How many samples per group. Read before the experiment |
 | `vignette("choosing-a-test")` | The three alternative tests and when each applies |
 | `vignette("null-distribution")` | The statistical methods in full |
@@ -470,7 +234,7 @@ tutorials.
 
 Carly Bobak (author, maintainer), Olivia Daigle, and Noelle Kosarek. Olivia
 Daigle and Noelle Kosarek developed the original coverage decay analysis
-pipeline on which this package is built.
+pipeline this builds on.
 
 ## License
 
