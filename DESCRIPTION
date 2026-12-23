@@ -22,7 +22,10 @@ Description: Tools for quantifying sequencing coverage decay around a
     the anchor is specific to that position. Pooled-variance and Welch
     two-stage parametric tests and Kruskal-Wallis tests with Dunn's post-hoc
     comparisons are provided as alternatives, and a sample size calculator
-    based on a fitted power surface supports study planning.
+    based on a fitted power surface supports study planning. Descriptive
+    per-sample read depth in windows around the anchor, expressed as reads
+    per million library reads, separates a change in coverage height at the
+    anchor from a change in the tail.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends:

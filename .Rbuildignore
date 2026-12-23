@@ -17,3 +17,5 @@
 ^prompt-.*\.md$
 ^case-study$
 ^manuscript$
+^STYLE\.md$
+^memo-.*\.md$

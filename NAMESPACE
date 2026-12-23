@@ -10,6 +10,7 @@ export(calc_power)
 export(calc_sample_size)
 export(calc_sample_size_from_params)
 export(compute_tau_eff)
+export(compute_window_rpm)
 export(empirical_pvalue)
 export(filter_low_coverage_bins)
 export(fit_decay_slopes)
@@ -20,10 +21,12 @@ export(plot_coverage_decay)
 export(plot_decay_slopes)
 export(plot_null_distribution)
 export(plot_sample)
+export(plot_window_rpm)
 export(test_decay_significance)
 export(test_decay_slopes)
 export(test_decay_slopes_kw)
 export(test_decay_slopes_two_stage)
+export(test_window_rpm)
 importFrom(BiocParallel,
   SerialParam,
   bplapply
@@ -40,12 +43,18 @@ importFrom(ggplot2,
   aes,
   coord_cartesian,
   element_text,
+  expand_limits,
+  facet_wrap,
   geom_boxplot,
+  geom_col,
+  geom_errorbar,
   geom_histogram,
   geom_jitter,
   geom_line,
   geom_point,
+  geom_segment,
   geom_smooth,
+  geom_text,
   geom_vline,
   ggplot,
   labs,
@@ -80,7 +89,8 @@ importFrom(stats,
   sd,
   sigma,
   t.test,
-  vcov
+  vcov,
+  wilcox.test
 )
 importFrom(tibble,
   as_tibble,

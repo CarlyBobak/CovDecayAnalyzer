@@ -1,5 +1,42 @@
 # CovDecayAnalyzer (development version, pre-0.1.0)
 
+## New features
+
+* `compute_window_rpm()` summarizes per-sample read depth, as reads per
+  million library reads, in windows defined relative to the anchor. A narrow
+  window at the anchor and wider windows further out separate a change in
+  height at the anchor from a change in height in the tail, which a decay
+  slope cannot do on its own. The window bounds are given relative to the
+  anchor, and `anchor` accepts a reference name resolved through
+  `oriLyt_anchor()` as well as a coordinate.
+* `test_window_rpm()` compares groups within each window for the contrasts
+  you name, and `plot_window_rpm()` draws the faceted summary with those
+  comparisons annotated. Both default to every pairwise comparison, but
+  naming the planned contrasts keeps the multiplicity correction tied to the
+  question rather than to the number of groups present. A contrast naming a
+  group absent from the data is dropped with a message, so one contrast list
+  can be shared across a study.
+* Both take `value`, which chooses the column compared and drawn. It
+  defaults to `"mean_cov"`, the mean per-base depth, not to `"rpm"`. RPM
+  corrects for depth only when the library size was counted on the same
+  reads that produced the coverage; if a downsampling step came between,
+  the denominator carries variation the numerator no longer has.
+* A sample whose library size is missing or non-positive gets an `NA` rpm
+  and a warning naming it, rather than failing the run. `mean_cov` and
+  `approx_reads` are unaffected.
+* These three functions are descriptive. They report depth and annotate
+  comparisons; they do not test the decay hypothesis, and the package's
+  simulation work does not characterize them. `test_decay_slopes()` remains
+  the inferential procedure.
+* `test_window_rpm()` and `plot_window_rpm()` take `labels`, a named vector
+  mapping condition keys to display labels. It is applied to the group
+  column and to `contrasts` together, so contrasts are named with the keys
+  the data uses and the plot and the comparison table both come out in
+  display space. Group order on the x axis follows the order of `labels`.
+  Entries naming conditions absent from the dataset are ignored, so one
+  vector can be shared across a study's analyses.
+* The window RPM workflow is documented in `vignette("window-rpm")`.
+
 ## Behaviour changes
 
 Two changes alter the results of existing code. Both replace a silent or

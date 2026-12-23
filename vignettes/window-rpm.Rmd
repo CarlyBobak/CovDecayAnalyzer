@@ -1,0 +1,253 @@
+---
+title: "6. Window RPM: separating anchor height from tail height"
+author:
+  - name: Carly Bobak
+    affiliation: Dartmouth College
+package: CovDecayAnalyzer
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{6. Window RPM: separating anchor height from tail height}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment  = "#>",
+    fig.width = 7,
+    fig.height = 3.4,
+    dpi = 110
+)
+```
+
+```{r library}
+library(CovDecayAnalyzer)
+```
+
+# What this adds to the slope analysis
+
+A decay slope measures how fast coverage falls away from the anchor. It
+does not say what the coverage was doing at either end. Two samples can
+share a slope for different reasons: one may have more replication
+initiating at the origin and the same nascent strand length, the other the
+same initiation and longer strands. The slope sees the ratio; it does not
+see the heights.
+
+Measuring per-sample read depth in a narrow window at the anchor, and
+again in windows well away from it, separates the two. A change confined
+to the proximal window points at origin activity. A change confined to the
+distal windows points at how far the fork gets before it stops. A change
+in both is a change in overall viral load, which the median normalization
+in the slope analysis removes by construction and which this measurement
+retains.
+
+These functions are descriptive. They report depth and annotate the group
+comparisons you ask for. They are not a second test of the decay
+hypothesis, and the simulation work behind the package does not
+characterize them. `test_decay_slopes()` remains the test of record.
+
+# Setting the anchor
+
+Every decay analysis measures distance from an **anchor** you supply.
+`anchor_position` has no default: the correct value is a property of your
+reference assembly, not of the organism, and an anchor taken from a
+different assembly produces an analysis that runs to completion and reports
+a p-value measured from the wrong place. Nothing downstream will flag it.
+
+Set it explicitly in every analysis. For HCMV `TB40E5_JPK_MS_man`, oriLyt is
+at 140,000 bp, which `oriLyt_anchor("TB40E5_JPK_MS_man")` returns.
+Coordinates near 93,000 bp derive from AD169 numbering (GenBank X17403) and
+do not apply to that assembly. For any other reference, take the coordinate
+from your own annotation.
+
+`compute_window_rpm()` takes the reference name directly, so a script can
+name the assembly instead of carrying the number:
+
+```{r anchor}
+oriLyt_anchor("TB40E5_JPK_MS_man")
+```
+
+# The sample table
+
+`compute_window_rpm()` needs three columns: `sample`, `coverage_file`, and
+a library size to normalize against. Everything else you supply is carried
+through to the result, which is how `group` reaches the plot.
+
+The shipped example genome is 2,000 bp with its anchor at position 1,000,
+so the default windows, which reach 50 kb out, do not fit it. The windows
+below are scaled to the toy genome. On a real HCMV reference you would
+leave `windows` at its default.
+
+```{r metadata}
+samples <- c("A1", "A2", "B1", "B2")
+meta <- data.frame(
+    sample = samples,
+    group = c("WT-GCV", "WT-GCV", "WT+GCV", "WT+GCV"),
+    library_size = c(2.0e6, 2.2e6, 1.9e6, 2.1e6),
+    coverage_file = system.file(
+        "extdata", samples, "08_mutation_identification",
+        "Exported.coverage.tab",
+        package = "CovDecayAnalyzer"
+    ),
+    stringsAsFactors = FALSE
+)
+meta[, c("sample", "group", "library_size")]
+```
+
+## Which read count goes in the denominator
+
+`library_size` is whatever you decide to normalize against, and the package
+divides by it without checking what it counts.
+
+In a dual-genome experiment, where viral and host reads come from one
+library, use the host read count. The viral fraction varies by orders of
+magnitude between samples, so dividing by total reads would put the
+quantity being measured into the denominator and compress every real
+difference. Host reads instead express the result as viral depth per unit
+of cellular material.
+
+In a single-genome experiment there is no such problem, and total mapped
+reads are the natural choice.
+
+Name the column whatever suits your pipeline and point `library_size_col`
+at it.
+
+# Computing the windows
+
+```{r compute}
+windows <- list(
+    proximal    = c(-150, 150),
+    distal_down = c(500, 900),
+    distal_up   = c(-900, -500)
+)
+
+rpm <- compute_window_rpm(
+    meta,
+    anchor = 1000,
+    windows = windows,
+    read_length = 150L
+)
+rpm[, c("sample", "group", "window", "n_positions", "mean_cov", "rpm")]
+```
+
+Window bounds are given relative to the anchor, so negative values lie
+before it. The returned `window_start` and `window_end` are absolute
+positions, so a window can be checked against an annotation directly.
+
+`approx_reads` is the summed per-base depth divided by `read_length`. That
+conversion is exact only when every read lies wholly inside the window, so
+a window of width `w` carries an edge error of about `read_length / w`.
+For the 3 kb proximal default at 150 bp reads that is around ten percent.
+The error depends on the window geometry rather than on the sample, so it
+is the same for every group and cancels in a between-group comparison. It
+does not cancel between windows of different widths.
+
+# Which quantity to compare
+
+`value` chooses the column that `test_window_rpm()` compares and
+`plot_window_rpm()` draws. It defaults to `"mean_cov"`, the mean per-base
+depth in the window, not to `"rpm"`.
+
+That is deliberate. RPM is a depth correction, and it only corrects
+anything if the library size was counted on the same reads that produced
+the coverage. If a step in between equalized depth, downsampling being the
+usual one, the numerator no longer carries the variation the denominator
+still does, and dividing one by the other puts that variation back in. In
+that setting `mean_cov` is already depth-corrected, and is the quantity the
+slope analysis works on, so the two analyses answer the same question on
+the same scale.
+
+Use `value = "rpm"` when nothing came between the read count and the
+coverage. The `rpm` column is always computed and kept in the table either
+way.
+
+# Comparing groups
+
+Supply the contrasts you planned. Taking every pairwise comparison is the
+default, but it ties the multiplicity correction to how many
+groups happen to be in the table instead of to the question being asked.
+
+```{r test}
+contrasts <- list(c("WT-GCV", "WT+GCV"))
+
+comparisons <- test_window_rpm(rpm, contrasts = contrasts)
+comparisons[, c("window", "group1", "group2", "difference",
+                "p_value", "p_adjusted")]
+```
+
+By default the correction runs within each window, which is the convention
+these functions were written to reproduce. `p_adjust_by = "all"` corrects
+across every contrast in every window jointly. That is the more conservative
+family, and worth considering when the windows are panels of one figure, but
+it changes which comparisons clear a threshold, so switch it deliberately
+rather than by accident.
+
+These are two-sample comparisons on per-sample summaries, which the
+simulation work shows to be the weaker option at the replicate counts
+typical here. Read them as a description of the depth differences.
+
+# The plot
+
+```{r plot}
+plot_window_rpm(rpm, contrasts = contrasts)
+```
+
+## Display labels
+
+Condition keys that are convenient in a pipeline are rarely the ones you
+want on an axis. `labels` maps key to display label, and applies to the
+group column and the contrasts together, so contrasts stay named in the
+keys your data uses:
+
+```{r labels}
+display <- c("WT-GCV" = "Untreated", "WT+GCV" = "Ganciclovir")
+
+plot_window_rpm(rpm, contrasts = contrasts, labels = display)
+```
+
+Group order on the x axis follows the order of `labels`, which is how to
+put a control first. A group the vector does not name keeps its own value
+and sorts after the ones it does, and entries naming conditions absent from
+this dataset are ignored, so one vector can be shared across every analysis
+in a study. The comparison table comes back in display space as well:
+
+```{r labels-table}
+test_window_rpm(rpm, contrasts = contrasts, labels = display)[
+    , c("window", "group1", "group2", "p_adjusted")]
+```
+
+Bars are group means, error bars are standard errors clamped at zero,
+points are samples. Each panel gets its own y scale; pass
+`facet_scales = "fixed"` to put them on one, which makes the difference
+between windows legible at the cost of within-window detail. The comparison
+table is attached to the plot, so a report can quote the numbers without
+recomputing them:
+
+```{r attached}
+head(attr(plot_window_rpm(rpm, contrasts = contrasts), "contrasts"), 2)
+```
+
+# Reading the result
+
+In the shipped data the two groups differ in decay rate by construction.
+The proximal window shows a modest difference; the distal windows show a
+large one. That is the signature of a change in nascent strand length:
+replication starts at a similar rate in both groups, and the GCV-treated
+samples stop sooner.
+
+The opposite pattern, a proximal difference with distal windows together,
+would point at origin activity instead. A difference of similar size in
+every window is a difference in viral load, and worth checking against the
+library sizes before it is read as biology.
+
+# Session information
+
+```{r session}
+sessionInfo()
+```

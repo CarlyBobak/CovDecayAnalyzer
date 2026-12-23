@@ -186,6 +186,7 @@ the package; none need data you do not have.
 | `vignette("sample-size")` | How many samples per group. Read before the experiment |
 | `vignette("choosing-a-test")` | The three alternative tests and when each applies |
 | `vignette("null-distribution")` | The statistical methods in full |
+| `vignette("window-rpm")` | Read depth at the anchor against the tail |
 
 Each takes `package = "CovDecayAnalyzer"`. The `case-study/` directory holds
 two further notebooks that reproduce a published analysis on real HCMV data;
