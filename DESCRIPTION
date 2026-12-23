@@ -7,9 +7,9 @@ Authors@R: c(
            email = "Carly.A.Bobak@dartmouth.edu",
            role = c("aut", "cre")),
     person("Olivia", "Daigle", role = "aut",
-           comment = "Original coverage decay analysis pipeline"),
+           comment = "Co-developed the R package"),
     person("Noelle", "Kosarek", role = "aut",
-           comment = "Original coverage decay analysis pipeline"))
+           comment = "Co-developed the statistical method"))
 Description: Tools for quantifying sequencing coverage decay around a
     user-supplied anchor position on a linear reference genome, developed
     for Human Cytomegalovirus (HCMV) analyses of coverage around the lytic
