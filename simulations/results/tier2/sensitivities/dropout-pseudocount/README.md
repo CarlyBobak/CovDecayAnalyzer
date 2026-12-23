@@ -3,8 +3,8 @@
 Produced by `simulations/scripts/dropout_pseudocount_family.R`, run at
 `R = 1000` over 32 cells on 2026-12-23 (22.5 minutes, 10 workers).
 
-Promotes the exploratory D2 result of 2026-12-14 — one cell, labelled
-exploratory in the paper — to a characterized family. The question is
+Promotes the exploratory D2 result of 2026-12-14, one cell labelled
+exploratory in the paper, to a characterized family. The question is
 whether the Type I failure under dropouts is a property of the two tests or
 of the log transform, and whether filtering near-zero bins before fitting
 restores calibration.
@@ -29,10 +29,10 @@ there. They do, to the replicate.
 
 ## Files
 
-- `summary.csv` — one row per (family, G, n, Delta_std, variant, arm,
+- `summary.csv`: one row per (family, G, n, Delta_std, variant, arm,
   metric): rejection rate, Clopper-Pearson interval, paired difference
   against the pooled two-stage test, singular-fit rate.
-- `overlap-check.csv` — the harness check described below.
+- `overlap-check.csv`: the harness check described below.
 
 The per-replicate file is not written, in line with the repository's policy
 of relying on pipeline reproducibility rather than storing per-replicate
@@ -80,6 +80,6 @@ power gap against the pooled test closes from −0.096…−0.017 to within
 ±0.002 across the family. Singular fits for the primary test fall from a
 maximum of 0.337 to 0.049.
 
-The recommendation the paper draws from this — filter near-zero bins before
-testing — therefore rests on a characterized family rather than on one
+The recommendation the paper draws from this, filter near-zero bins before
+testing, therefore rests on a characterized family rather than on one
 exploratory cell.

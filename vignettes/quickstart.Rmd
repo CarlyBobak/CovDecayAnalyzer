@@ -173,11 +173,11 @@ error rate at cells where this happens; see
 Two other things worth checking before you believe any result:
 
 ```{r checks}
-# 1. Are there near-zero bins? On the log scale they dominate the fit.
+# Are there near-zero bins? On the log scale they dominate the fit.
 clean <- filter_low_coverage_bins(combined)
 c(bins_before = nrow(combined), bins_after = nrow(clean))
 
-# 2. Does each sample's own slope agree with its group?
+# Does each sample's own slope agree with its group?
 fit_decay_slopes(combined, anchor_position = 1000)
 ```
 

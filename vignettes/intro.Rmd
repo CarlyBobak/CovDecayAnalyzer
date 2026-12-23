@@ -47,14 +47,12 @@ off with distance from an origin, or from any other coordinate of interest,
 carries information about replication; the *difference* in that rate between
 conditions can reveal what a treatment did.
 
-Given per-base coverage on a linear reference, the package:
-
-1. Bins and median-normalizes coverage per sample, then takes logs.
-2. Fits log-linear decay slopes against distance from an anchor you supply.
-3. Compares slopes across groups with a linear mixed-effects model and a
-   Kenward-Roger small-sample F test.
-4. Asks whether any difference is specific to that anchor, by comparing it
-   against anchors drawn at random from the genome.
+Given per-base coverage on a linear reference, the package bins and
+median-normalizes it per sample, takes logs, and fits a log-linear decay
+slope against distance from an anchor you supply. It compares those slopes
+across groups with a linear mixed-effects model and a Kenward-Roger
+small-sample F test, then asks whether any difference is specific to that
+anchor by comparing it against anchors drawn at random from the genome.
 
 ## When it fits your question
 
