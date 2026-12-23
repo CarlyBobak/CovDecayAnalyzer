@@ -64,11 +64,15 @@ and reviewed by the author.
 5. **On the all-bins fit, the package's primary mixed model and the two-stage
    test disagree** (p = 0.31 vs p of about 1e-14). On the 50 kb window they
    agree. Step 9 documents this and why it is probably happening.
-6. **The package now guards against this.** Analysis functions warn when
-   bins with near-zero normalized coverage enter a fit, and the new
-   `filter_low_coverage_bins()` removes them. After filtering, the mixed
+6. **The package removes these bins before fitting.** Bins with near-zero
+   normalized coverage are dropped by default, and `filter_low_coverage_bins()`
+   applies the same rule as a separate step. With them removed, the mixed
    model and the two-stage test agree on the all-bins fit as well (Steps 3, 7
    and 9).
+
+Every fit in this notebook passes `filter_low_coverage = FALSE`, so the
+unfiltered behaviour above is visible. That is not how the package behaves
+by default.
 
 # Setup
 
@@ -333,7 +337,8 @@ by ordinary least squares. The unknown is *which bins*: the manuscript plots
 ```{r slopes}
 get_slopes <- function(cb, window) {
     s <- as.data.frame(CovDecayAnalyzer::fit_decay_slopes(cb,
-        anchor_position = anchor, window = window))
+        anchor_position = anchor, window = window,
+        filter_low_coverage = FALSE))
     s$group <- factor(s$group, levels = grp_levels)
     s
 }
@@ -353,12 +358,13 @@ summ <- do.call(rbind, lapply(def_names, function(d) {
 }))
 ```
 
-## The package warns about the all-bins fit
+## What the package does with the all-bins fit
 
-This notebook hides warnings so that tables stay readable, but the all-bins
-fits above are not silent. Fitting on all bins triggers a warning from the
-package, which we capture here to show it. The 0 to 50 kb window, which
-contains no near-zero bins, does not.
+Left to itself the package would remove the near-zero bins and report how
+many in a message. The fits above pass `filter_low_coverage = FALSE`, which
+keeps the bins and raises a warning instead. This notebook hides warnings so
+that tables stay readable, so we capture one here to show it. The 0 to 50 kb
+window, which contains no near-zero bins, produces neither.
 
 ```{r warn-demo}
 count_lowcov_warnings <- function(expr) {
@@ -371,19 +377,22 @@ count_lowcov_warnings <- function(expr) {
 }
 d2_all <- combined$def2_unique_redundant
 w <- tryCatch(CovDecayAnalyzer::fit_decay_slopes(d2_all,
-    anchor_position = anchor), warning = function(w) w)
+    anchor_position = anchor, filter_low_coverage = FALSE),
+    warning = function(w) w)
 class(w)
 cat(strwrap(conditionMessage(w), width = 78), sep = "\n")
 c(all_bins = count_lowcov_warnings(CovDecayAnalyzer::fit_decay_slopes(
-        d2_all, anchor_position = anchor)),
+        d2_all, anchor_position = anchor, filter_low_coverage = FALSE)),
     window_50kb = count_lowcov_warnings(CovDecayAnalyzer::fit_decay_slopes(
-        d2_all, anchor_position = anchor, window = 50000)))
+        d2_all, anchor_position = anchor, window = 50000,
+        filter_low_coverage = FALSE)))
 ```
 
-The warning names its own fix, `filter_low_coverage_bins()`, which Step 7
-applies. The same warning is raised, once per call, by `test_decay_slopes()`,
+The warning names `filter_low_coverage_bins()`, which Step 7 applies as an
+explicit step. It is raised once per call by `test_decay_slopes()`,
 `test_decay_slopes_two_stage()`, `test_decay_slopes_kw()` and
-`test_decay_significance()`.
+`test_decay_significance()`, all of which take `filter_low_coverage` and all
+of which remove the bins when it is left at its default.
 
 The slopes for definition 2:
 
@@ -651,7 +660,7 @@ excl <- lapply(combined, CovDecayAnalyzer::filter_low_coverage_bins,
     quiet = TRUE)
 c(warnings_after_filter = count_lowcov_warnings(
     CovDecayAnalyzer::fit_decay_slopes(excl$def2_unique_redundant,
-        anchor_position = anchor)))
+        anchor_position = anchor, filter_low_coverage = FALSE)))
 slopes_ex <- lapply(excl, get_slopes, window = NULL)
 ex_tab <- do.call(rbind, lapply(def_names, function(d) {
     a <- aggregate(slope ~ group, slopes_ex[[d]], mean)
@@ -666,8 +675,8 @@ kable(perm_ex <- pairwise_perm(slopes_ex$def2_unique_redundant),
     caption = "Pairwise permutation tests with zero bins excluded.")
 ```
 
-**Interpretation.** After filtering the package no longer warns, and with the
-zero bins excluded the all-bins slopes are
+**Interpretation.** With the zero bins excluded there is nothing left for the
+package to remove or warn about, and the all-bins slopes are
 about -2e-7 for the two DMSO groups, about -2.8e-6 for F412V GCV, and about
 -7.1e-6 for WT GCV. That is the same ordering and roughly the same size as
 the windowed fit and the shape of Figure 3D. Two things follow.
@@ -694,15 +703,17 @@ thr_tab <- do.call(rbind, lapply(c(NA, 0.001, 0.01, 0.05, 0.1), function(th) {
     d <- if (is.na(th)) combined$def2_unique_redundant else
         CovDecayAnalyzer::filter_low_coverage_bins(
             combined$def2_unique_redundant, min_norm_cov = th, quiet = TRUE)
-    l  <- CovDecayAnalyzer::test_decay_slopes(d, anchor_position = anchor)
+    l  <- CovDecayAnalyzer::test_decay_slopes(d, anchor_position = anchor,
+        filter_low_coverage = FALSE)
     t2 <- CovDecayAnalyzer::test_decay_slopes_two_stage(d,
-        anchor_position = anchor)
+        anchor_position = anchor, filter_low_coverage = FALSE)
     sl <- get_slopes(d, NULL)
     mm <- aggregate(slope ~ group, sl, mean)
     data.frame(min_norm_cov = th,
         bins_removed = if (is.na(th)) 0L else attr(d, "n_removed"),
         warns_at_0.05 = count_lowcov_warnings(
-            CovDecayAnalyzer::fit_decay_slopes(d, anchor_position = anchor)),
+            CovDecayAnalyzer::fit_decay_slopes(d, anchor_position = anchor,
+                filter_low_coverage = FALSE)),
         LMM_F = l$F_stat, LMM_p = formatC(l$p_value, format = "e", digits = 1),
         twostage_p = formatC(t2$p_value, format = "e", digits = 1),
         WT_GCV_slope = mm$slope[mm$group == "WT_GCV"],
@@ -723,17 +734,18 @@ fragile here. A threshold of 0.001 removes only the exact zeros and leaves the
 partially covered edge bins, which still distort the fit (WT GCV slope
 -9e-6 vs -7e-6; LMM F halves). A threshold of 0.1 starts removing bins that
 are covered and informative: the slopes keep moving and the WT DMSO slope
-changes sign. The warning uses the fixed 0.05 level, so filtering at a lower
-threshold (0.01 here) still triggers it; that is the intended prompt to look,
-not a sign that the filter failed.
+changes sign. The 0.05 level is fixed, so pre-filtering at a lower threshold
+(0.01 here) leaves bins the package would still remove; that is the intended
+prompt to look, not a sign that the filter failed.
 
 **A caution on steep decay.** The threshold is relative to the sample's median
 bin. A genuinely steep decay can push far bins legitimately below 5% of the
 median (a decay of about -3e-5 per bp across 100 kb does). Those bins are
 real, covered, and carry decay information, and filtering them would bias the
-slope toward zero. If the warning fires on data where the low bins are not at
-the same positions in every sample, inspect `removed_bins`, prefer a
-`window`, or lower `min_norm_cov`.
+slope toward zero. If the removal report names a large share of the bins, or
+the low bins are not at the same positions in every sample, inspect
+`removed_bins`, prefer a `window`, or pass `filter_low_coverage = FALSE` and
+decide for yourself.
 
 ## The all-bins slopes depend on the pseudocount
 
@@ -796,12 +808,15 @@ relabelings), so a seeded random permutation is used.
 run_tests <- function(cb, window) {
     list(
         lmm = CovDecayAnalyzer::test_decay_slopes(cb,
-            anchor_position = anchor, window = window),
+            anchor_position = anchor, window = window,
+            filter_low_coverage = FALSE),
         two = CovDecayAnalyzer::test_decay_slopes_two_stage(cb,
-            anchor_position = anchor, window = window, variant = "pooled"),
+            anchor_position = anchor, window = window, variant = "pooled",
+            filter_low_coverage = FALSE),
         kw = CovDecayAnalyzer::test_decay_slopes_kw(cb,
             anchor_position = anchor, window = window,
-            variant = "perm_gated", seed = 1L))
+            variant = "perm_gated", seed = 1L,
+            filter_low_coverage = FALSE))
 }
 d2 <- combined$def2_unique_redundant
 tests <- list(
@@ -911,9 +926,10 @@ We read this as a limitation of applying the primary model to data with
 structural zeros, not as a contradiction of the simulation findings: the
 Tier 2 simulations contain no sample-invariant zero bins.
 
-The package now responds in two ways. The test functions warn when bins below
-5% of the sample median enter a fit, and `filter_low_coverage_bins()` removes
-them. As the "zero bins out" rows of the tables above and the threshold table
+The package responds by removing bins below 5% of the sample median before
+fitting, which is the default for every test function;
+`filter_low_coverage_bins()` applies the same rule separately. As the
+"zero bins out" rows of the tables above and the threshold table
 in Step 7 show, after filtering the mixed model and the two-stage test agree
 on the all-bins fit again (LMM F about 105; both p far below 0.001), and the
 mixed model's residual SD drops from about 3.1 to about 0.36. The remaining
@@ -951,8 +967,8 @@ by itself affect the test.
 3. Report the all-bins disagreement between the mixed model and the
    two-stage test as a worked example of when the recommendation table's
    "approximately equivalent" statement needs a stated condition (structural
-   near-zero bins), and show that the package's warning and
-   `filter_low_coverage_bins()` restore the agreement.
+   near-zero bins), and show that removing the near-zero bins restores the
+   agreement.
 4. If the all-bins fit is shown, show it filtered. The filtered all-bins
    slopes are close to the windowed ones; the unfiltered ones are not
    interpretable as decay rates.
