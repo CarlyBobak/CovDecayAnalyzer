@@ -286,7 +286,7 @@ test_that("test_decay_significance defaults exclude_radius to window", {
             null_F          = rf(18, df1 = 3, df2 = 40),
             n_null_failed   = n_failed,
             empirical_p     = 0.0526,
-            anchor_position = 93000,
+            anchor_position = 140000,
             genome_length   = 238080,
             n_random        = 20L,
             window          = window
@@ -373,16 +373,43 @@ test_that("test_decay_significance drops a pre-computed distance_from_anchor", {
     expect_equal(res_col$null_F, res_plain$null_F)
 })
 
-test_that("test_decay_slopes keeps a pre-computed distance_from_anchor", {
+test_that("a stale distance_from_anchor column is not silently preferred", {
+    ## Historically `anchor_position` was ignored whenever the column was
+    ## already present, so a column built from the wrong anchor survived
+    ## every later call that named the right one.
     fake <- .fake_combined()
     with_col <- fake
     with_col$distance_from_anchor <- abs(with_col$bin_mid - 20000)
 
-    expect_no_message(
-        res_col <- test_decay_slopes(with_col, anchor_position = 1000)
+    expect_error(
+        test_decay_slopes(with_col, anchor_position = 1000),
+        "disagrees with the `distance_from_anchor` column"
     )
-    res_20k <- test_decay_slopes(fake, anchor_position = 20000)
-    expect_equal(res_col$F_stat, res_20k$F_stat)
+    ## The error names the anchor the stale column came from.
+    expect_error(
+        test_decay_slopes(with_col, anchor_position = 1000),
+        "computed from anchor 20000"
+    )
+})
+
+test_that("a supplied anchor overrides an agreeing distance column", {
+    fake <- .fake_combined()
+    with_col <- fake
+    with_col$distance_from_anchor <- abs(with_col$bin_mid - 20000)
+
+    res_col <- test_decay_slopes(with_col, anchor_position = 20000)
+    res_plain <- test_decay_slopes(fake, anchor_position = 20000)
+    expect_equal(res_col$F_stat, res_plain$F_stat)
+})
+
+test_that("a distance column alone is still honoured", {
+    fake <- .fake_combined()
+    with_col <- fake
+    with_col$distance_from_anchor <- abs(with_col$bin_mid - 20000)
+
+    res_col <- test_decay_slopes(with_col)
+    res_plain <- test_decay_slopes(fake, anchor_position = 20000)
+    expect_equal(res_col$F_stat, res_plain$F_stat)
 })
 
 

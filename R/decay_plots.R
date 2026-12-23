@@ -160,13 +160,7 @@ plot_coverage_decay <- function(combined,
         loess_span <= 0 || loess_span > 1) {
         stop("`loess_span` must be a single number in (0, 1].")
     }
-    if (!"distance_from_anchor" %in% names(combined)) {
-        if (is.null(anchor_position)) {
-            stop("Provide `anchor_position` or a `distance_from_anchor` ",
-                "column in `combined`.")
-        }
-        combined <- add_distance_from_anchor(combined, anchor_position)
-    }
+    combined <- .resolve_distance(combined, anchor_position)
 
     combined$group <- factor(combined$group)
     group_scale <- .palette_scale(palette, nlevels(combined$group))
@@ -339,7 +333,7 @@ plot_decay_slopes <- function(slopes,
 #'         anchor_test     = list(F_stat = 8.5, p_value = 0.002),
 #'         null_F          = rf(500, df1 = 3, df2 = 40),
 #'         empirical_p     = 0.006,
-#'         anchor_position = 93000,
+#'         anchor_position = 140000,
 #'         genome_length   = 238080,
 #'         n_random        = 500,
 #'         window          = 50000
@@ -486,13 +480,8 @@ plot_sample <- function(combined,
         (!is.numeric(window) || length(window) != 1L || window <= 0)) {
         stop("`window` must be a single positive number.")
     }
-    if (!"distance_from_anchor" %in% names(combined)) {
-        if (missing(anchor_position) || is.null(anchor_position)) {
-            stop("Provide `anchor_position` or a `distance_from_anchor` ",
-                "column in `combined`.")
-        }
-        combined <- add_distance_from_anchor(combined, anchor_position)
-    }
+    if (missing(anchor_position)) anchor_position <- NULL
+    combined <- .resolve_distance(combined, anchor_position)
 
     ## Factor over the full table so the group keeps its palette position
     ## from the other plots even though only one sample is drawn.

@@ -69,7 +69,7 @@ test_that("plot_null_distribution returns a ggplot object", {
             anchor_test     = list(F_stat = 8.5, p_value = 0.002),
             null_F          = rf(200, df1 = 3, df2 = 40),
             empirical_p     = 0.006,
-            anchor_position = 93000,
+            anchor_position = 140000,
             genome_length   = 238080,
             n_random        = 200,
             window          = 50000
@@ -96,7 +96,7 @@ test_that("plot_null_distribution rejects non-decay_significance input", {
             anchor_test     = list(F_stat = 8.5, p_value = 0.002),
             null_F          = rf(200, df1 = 3, df2 = 40),
             empirical_p     = 0.006,
-            anchor_position = 93000,
+            anchor_position = 140000,
             genome_length   = 238080,
             n_random        = 200,
             window          = 50000

@@ -54,3 +54,74 @@ test_that(".muffle_low_coverage mutes only this warning class", {
     expect_length(res$warnings, 1L)
     expect_match(conditionMessage(res$warnings[[1]]), "other")
 })
+
+
+## -------------------------------------------------------------------------
+## .resolve_distance / .infer_anchor
+## -------------------------------------------------------------------------
+
+.anchor_fake <- function() {
+    data.frame(
+        sample = rep(c("a", "b"), each = 4),
+        group = rep(c("A", "B"), each = 4),
+        bin_mid = rep(c(500, 1500, 2500, 3500), 2),
+        log_norm_cov = c(0.2, 0.1, -0.1, -0.2, 0.3, 0.1, -0.2, -0.3)
+    )
+}
+
+test_that(".resolve_distance computes when the column is absent", {
+    d <- .anchor_fake()
+    out <- CovDecayAnalyzer:::.resolve_distance(d, 2000)
+    expect_equal(out$distance_from_anchor, abs(d$bin_mid - 2000))
+})
+
+test_that(".resolve_distance requires an anchor when the column is absent", {
+    expect_error(
+        CovDecayAnalyzer:::.resolve_distance(.anchor_fake(), NULL),
+        "Provide `anchor_position`"
+    )
+})
+
+test_that(".resolve_distance accepts a column with no anchor named", {
+    d <- .anchor_fake()
+    d$distance_from_anchor <- abs(d$bin_mid - 2000)
+    out <- CovDecayAnalyzer:::.resolve_distance(d, NULL)
+    expect_equal(out$distance_from_anchor, d$distance_from_anchor)
+})
+
+test_that(".resolve_distance accepts an agreeing anchor", {
+    d <- .anchor_fake()
+    d$distance_from_anchor <- abs(d$bin_mid - 2000)
+    out <- CovDecayAnalyzer:::.resolve_distance(d, 2000)
+    expect_equal(out$distance_from_anchor, abs(d$bin_mid - 2000))
+})
+
+test_that(".resolve_distance errors on a disagreeing anchor", {
+    d <- .anchor_fake()
+    d$distance_from_anchor <- abs(d$bin_mid - 2000)
+    expect_error(
+        CovDecayAnalyzer:::.resolve_distance(d, 1000),
+        "disagrees with the `distance_from_anchor` column"
+    )
+})
+
+test_that(".infer_anchor recovers the anchor on both sides", {
+    bm <- c(500, 1500, 2500, 3500)
+    ## Anchor inside the range: distances fold, both sides present.
+    expect_equal(CovDecayAnalyzer:::.infer_anchor(bm, abs(bm - 2000)), 2000)
+    ## Anchor at the origin: one-sided.
+    expect_equal(CovDecayAnalyzer:::.infer_anchor(bm, abs(bm - 0)), 0)
+    ## Not consistent with any single anchor.
+    expect_true(is.na(
+        CovDecayAnalyzer:::.infer_anchor(bm, c(1, 2, 3, 99999))))
+})
+
+test_that("oriLyt_anchor returns the verified coordinate", {
+    expect_equal(oriLyt_anchor("TB40E5_JPK_MS_man"), 140000)
+    expect_named(oriLyt_anchor(), "TB40E5_JPK_MS_man")
+})
+
+test_that("oriLyt_anchor refuses an unknown reference", {
+    expect_error(oriLyt_anchor("Merlin"), "No verified oriLyt coordinate")
+    expect_error(oriLyt_anchor(1), "single character string")
+})

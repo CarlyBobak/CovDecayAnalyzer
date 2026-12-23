@@ -38,7 +38,7 @@ fake_sig <- structure(
         anchor_test     = list(F_stat = 8.5, p_value = 0.002),
         null_F          = rf(500, df1 = 3, df2 = 40),
         empirical_p     = 0.006,
-        anchor_position = 93000,
+        anchor_position = 140000,
         genome_length   = 238080,
         n_random        = 500,
         window          = 50000

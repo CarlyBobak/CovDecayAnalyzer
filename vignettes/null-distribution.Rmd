@@ -32,7 +32,8 @@ knitr::opts_chunk$set(
 `test_decay_slopes()` and `test_decay_significance()`. Between them
 they answer two related but distinct questions about coverage decay
 around a genomic anchor. This vignette documents the underlying
-statistical procedures.
+statistical procedures, and doubles as a worked example of linear
+mixed-effects models with Monte Carlo permutation testing.
 
 It is the last of five. If you have not run the package before, start at
 `vignette("quickstart", package = "CovDecayAnalyzer")` and work through
@@ -42,19 +43,6 @@ For planning an experiment see
 `vignette("sample-size", package = "CovDecayAnalyzer")`, and for the
 package's alternative tests and when to prefer them see
 `vignette("choosing-a-test", package = "CovDecayAnalyzer")`.
-
-It is written to serve three audiences:
-
-- Users who want to understand what the tests are actually doing
-  before running them on real data.
-- Reviewers of downstream manuscripts who need enough detail to
-  evaluate the appropriateness of the methods.
-- Students or curious readers who want a worked example of applying
-  linear mixed-effects models plus Monte Carlo permutation testing to
-  a spatial-genomics problem.
-
-The exposition tries to remain honest about what is done and what is
-not, including limitations and reasonable alternatives.
 
 # The two questions
 
@@ -81,6 +69,23 @@ this anchor. A positive answer to B is what lets us claim that
 whatever effect exists is meaningfully localized to the anchor. See
 Section \@ref(interpretation-the-two-p-values-together) for a
 walk-through of the four combinations of A and B outcomes.
+
+# Setting the anchor
+
+Every decay analysis measures distance from an **anchor** you supply.
+`anchor_position` has no default: the correct value is a property of your
+reference assembly, not of the organism, and an anchor taken from a
+different assembly produces an analysis that runs to completion and reports
+a p-value measured from the wrong place. Nothing downstream will flag it.
+
+Set it explicitly in every analysis. For HCMV `TB40E5_JPK_MS_man`, oriLyt is
+at 140,000 bp, which `oriLyt_anchor("TB40E5_JPK_MS_man")` returns.
+Coordinates near 93,000 bp derive from AD169 numbering (GenBank X17403) and
+do not apply to that assembly. For any other reference, take the coordinate
+from your own annotation.
+
+If you compute distances yourself with `add_distance_from_anchor()`, a later
+`anchor_position` must agree with the stored column; a mismatch is an error.
 
 # The linear mixed-effects test
 
@@ -155,9 +160,9 @@ the normalization. Coverage is divided by each sample's median, so
 `log_norm_cov` has median zero within every sample and a sample's height
 near the anchor is fixed by its slope; the per-sample intercept and slope
 deviations move along a single direction. Giving them an unstructured
-bivariate normal, as earlier versions did, over-specifies the model and
-puts the fit on a boundary. `?test_decay_slopes` derives this, and
-`vignette("intro")` shows it on the shipped data.
+bivariate normal over-specifies the model and puts the fit on a boundary.
+`?test_decay_slopes` derives this, and `vignette("intro")` shows it on the
+shipped data.
 
 ## The hypothesis being tested
 

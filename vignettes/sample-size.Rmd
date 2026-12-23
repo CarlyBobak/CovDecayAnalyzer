@@ -135,6 +135,23 @@ vapply(2:4, function(G) suppressWarnings(calc_sample_size(2, G = G)),
        numeric(1))
 ```
 
+# Setting the anchor
+
+Every decay analysis measures distance from an **anchor** you supply.
+`anchor_position` has no default: the correct value is a property of your
+reference assembly, not of the organism, and an anchor taken from a
+different assembly produces an analysis that runs to completion and reports
+a p-value measured from the wrong place. Nothing downstream will flag it.
+
+Set it explicitly in every analysis. For HCMV `TB40E5_JPK_MS_man`, oriLyt is
+at 140,000 bp, which `oriLyt_anchor("TB40E5_JPK_MS_man")` returns.
+Coordinates near 93,000 bp derive from AD169 numbering (GenBank X17403) and
+do not apply to that assembly. For any other reference, take the coordinate
+from your own annotation.
+
+If you compute distances yourself with `add_distance_from_anchor()`, a later
+`anchor_position` must agree with the stored column; a mismatch is an error.
+
 # If you have pilot data
 
 More often you have a pilot and need to turn it into a standardized effect.
@@ -158,7 +175,7 @@ pilot <- test_decay_slopes(combined, anchor_position = anchor, window = win)
 
 tau_eff <- compute_tau_eff(
     tau = pilot$tau_slope, sigma = pilot$sigma_resid,
-    bin_size = 1000, genome_length = 238000,
+    bin_size = 1000, genome_length = 238080,
     anchor = 140000, window = 50000
 )
 ```
@@ -189,7 +206,7 @@ might deliver them:
 ```{r worked}
 tau_eff <- compute_tau_eff(
     tau = 1e-7, sigma = 0.2,
-    bin_size = 1000, genome_length = 238000,
+    bin_size = 1000, genome_length = 238080,
     anchor = 140000, window = 50000
 )
 tau_eff
@@ -205,7 +222,7 @@ version to use in a script:
 ```{r from-params}
 calc_sample_size_from_params(
     tau = 1e-7, sigma = 0.2, Delta = 3e-6, G = 2,
-    bin_size = 1000, genome_length = 238000,
+    bin_size = 1000, genome_length = 238080,
     anchor = 140000, window = 50000
 )
 ```

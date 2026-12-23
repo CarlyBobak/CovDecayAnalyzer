@@ -183,6 +183,26 @@ with_dist <- add_distance_from_anchor(combined, 1000, genome_length = 2000)
 head(with_dist[, c("sample", "bin_mid", "distance_from_anchor")], 3)
 ```
 
+# Setting the anchor
+
+Every decay analysis measures distance from an **anchor** you supply.
+`anchor_position` has no default: the correct value is a property of your
+reference assembly, not of the organism, and an anchor taken from a
+different assembly produces an analysis that runs to completion and reports
+a p-value measured from the wrong place. Nothing downstream will flag it.
+
+Set it explicitly in every analysis. For HCMV `TB40E5_JPK_MS_man`, oriLyt is
+at 140,000 bp, which `oriLyt_anchor("TB40E5_JPK_MS_man")` returns.
+Coordinates near 93,000 bp derive from AD169 numbering (GenBank X17403) and
+do not apply to that assembly. For any other reference, take the coordinate
+from your own annotation.
+
+If you compute distances yourself with `add_distance_from_anchor()`, a later
+`anchor_position` must agree with the stored column; a mismatch is an error.
+
+The examples below use the shipped 2,000 bp toy genome, whose anchor is at
+1,000 bp. That number carries no meaning beyond this example.
+
 # Looking before testing
 
 ## Group curves
@@ -299,10 +319,9 @@ takes `res$tau_slope` directly and says so when it is zero.
 
 ### Why only one random effect
 
-Earlier versions gave each sample both a random intercept and a random
-slope. That model was over-specified here, and it is worth knowing why,
-because the reason is a property of the normalization rather than of any
-particular dataset.
+The obvious model gives each sample both a random intercept and a random
+slope. That model is over-specified here, for a reason that is a property of
+the normalization rather than of any particular dataset.
 
 Coverage is normalized by each sample's median, so `log_norm_cov` has median
 zero within every sample. A sample that decays faster must therefore start

@@ -372,27 +372,33 @@ combined <- load_all_samples(
     genome_length   = 238080
 )
 
-## 3. Diagnostic per-sample slopes
+## 3. Set the anchor for YOUR reference assembly. There is no default.
+##    oriLyt sits at a different coordinate in every HCMV assembly;
+##    coordinates near 93000 derive from AD169 numbering (GenBank X17403)
+##    and are wrong here. See oriLyt_anchor() for the verified registry.
+anchor <- oriLyt_anchor("TB40E5_JPK_MS_man")   # 140000 bp
+
+## 4. Diagnostic per-sample slopes
 slopes <- fit_decay_slopes(
     combined,
-    anchor_position = 93000,   # OriLyt coordinate; verify vs your reference
+    anchor_position = anchor,
     window          = 50000
 )
 plot_decay_slopes(slopes)
 
-## 4. Formal group comparison (LMM + Kenward-Roger F)
+## 5. Formal group comparison (LMM + Kenward-Roger F)
 res <- test_decay_slopes(
     combined,
-    anchor_position = 93000,
+    anchor_position = anchor,
     window          = 50000
 )
 res              # prints F, p, per-group slopes, pairwise contrasts
 res$pairwise     # Tukey-adjusted pairwise slope contrasts
 
-## 5. Anchor-specificity test
+## 6. Anchor-specificity test
 sig <- test_decay_significance(
     combined,
-    anchor_position = 93000,
+    anchor_position = anchor,
     genome_length   = 238080,
     n_random        = 500,
     window          = 50000,

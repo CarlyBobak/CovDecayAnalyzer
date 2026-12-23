@@ -110,3 +110,75 @@
     withCallingHandlers(expr,
         cda_low_coverage_warning = function(w) invokeRestart("muffleWarning"))
 }
+
+
+## -------------------------------------------------------------------------
+## Anchor resolution.
+##
+## `distance_from_anchor` may already be present in `combined`, typically
+## because the caller ran add_distance_from_anchor() as a separate step.
+## Historically `anchor_position` was then ignored without comment, so a
+## distance column built from the wrong anchor silently survived every
+## later call that named the right one. Distances are now recomputed from
+## `anchor_position` whenever it is supplied, and a disagreement is an
+## error rather than a silent preference for the stored column.
+## -------------------------------------------------------------------------
+
+## Best-effort recovery of the anchor a distance column was built from.
+## abs() loses the side, so both candidates from the first bin are tested
+## against every bin; returns NA_real_ if neither is consistent.
+#' @keywords internal
+#' @noRd
+.infer_anchor <- function(bin_mid, distance, tol = 1e-6) {
+    if (length(bin_mid) == 0L) return(NA_real_)
+    for (cand in c(bin_mid[1] - distance[1], bin_mid[1] + distance[1])) {
+        if (max(abs(abs(bin_mid - cand) - distance)) <= tol) return(cand)
+    }
+    NA_real_
+}
+
+## Return `combined` with a `distance_from_anchor` column consistent with
+## `anchor_position`. Errors if the two disagree.
+#' @keywords internal
+#' @noRd
+.resolve_distance <- function(combined, anchor_position,
+                            genome_length = NULL) {
+    if (!"distance_from_anchor" %in% names(combined)) {
+        if (is.null(anchor_position)) {
+            stop("Provide `anchor_position` or a `distance_from_anchor` ",
+                "column in `combined`.")
+        }
+        return(add_distance_from_anchor(combined, anchor_position,
+            genome_length = genome_length))
+    }
+
+    ## Column present and no anchor named: nothing to check against.
+    if (is.null(anchor_position)) return(combined)
+
+    .validate_position(anchor_position, "anchor_position",
+        genome_length = genome_length)
+
+    ## Column present but no coordinates to verify it against.
+    if (!"bin_mid" %in% names(combined)) return(combined)
+
+    recomputed <- abs(combined$bin_mid - anchor_position)
+    ok <- is.finite(recomputed) & is.finite(combined$distance_from_anchor)
+    if (any(ok) &&
+        max(abs(recomputed[ok] - combined$distance_from_anchor[ok])) > 1e-6) {
+        implied <- .infer_anchor(combined$bin_mid[ok],
+            combined$distance_from_anchor[ok])
+        stop(sprintf(paste0(
+            "`anchor_position` (%s) disagrees with the ",
+            "`distance_from_anchor` column already present in `combined`%s. ",
+            "The stored column is not silently preferred. Recompute it with ",
+            "add_distance_from_anchor() using the anchor you intend, or ",
+            "remove the column and pass `anchor_position` alone."),
+            format(anchor_position, scientific = FALSE),
+            if (is.na(implied)) "" else sprintf(
+                ", which was computed from anchor %s",
+                format(implied, scientific = FALSE))))
+    }
+
+    combined$distance_from_anchor <- recomputed
+    combined
+}

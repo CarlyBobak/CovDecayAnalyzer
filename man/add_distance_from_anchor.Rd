@@ -12,11 +12,16 @@ add_distance_from_anchor(combined, anchor_position, genome_length = NULL)
 giving the midpoint coordinate of each bin.}
 
 \item{anchor_position}{Non-negative numeric scalar. Reference
-coordinate in base pairs from which distances are measured.
-Common choices include the OriLyt coordinate (approximately
-\code{93000-94000} for HCMV TB40/E; use the value that matches your
-reference annotation), genome start (\code{0}), or genome end
-(\code{genome_length}).}
+coordinate in base pairs from which distances are measured. There is
+no default and there should not be one: the correct value is a
+property of your reference assembly, and an anchor carried over from
+a different assembly yields a decay analysis that completes and
+reports a p-value from the wrong place. Common choices are a
+replication origin, genome start (\code{0}), or genome end
+(\code{genome_length}). For HCMV \code{TB40E5_JPK_MS_man}, oriLyt is at
+\code{140000}; see \code{\link[=oriLyt_anchor]{oriLyt_anchor()}}. Coordinates near \code{93000} appear in
+the literature for Merlin and AD169-derived numbering and are not
+correct for \code{TB40E5_JPK_MS_man}.}
 
 \item{genome_length}{Optional positive integer. If supplied, used to
 sanity-check that \code{anchor_position} does not exceed the reference

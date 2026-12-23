@@ -37,11 +37,16 @@
 #'   [load_all_samples()]. Must contain a numeric `bin_mid` column
 #'   giving the midpoint coordinate of each bin.
 #' @param anchor_position Non-negative numeric scalar. Reference
-#'   coordinate in base pairs from which distances are measured.
-#'   Common choices include the OriLyt coordinate (approximately
-#'   `93000-94000` for HCMV TB40/E; use the value that matches your
-#'   reference annotation), genome start (`0`), or genome end
-#'   (`genome_length`).
+#'   coordinate in base pairs from which distances are measured. There is
+#'   no default and there should not be one: the correct value is a
+#'   property of your reference assembly, and an anchor carried over from
+#'   a different assembly yields a decay analysis that completes and
+#'   reports a p-value from the wrong place. Common choices are a
+#'   replication origin, genome start (`0`), or genome end
+#'   (`genome_length`). For HCMV `TB40E5_JPK_MS_man`, oriLyt is at
+#'   `140000`; see [oriLyt_anchor()]. Coordinates near `93000` derive from
+#'   AD169 numbering (GenBank X17403) and are not correct for
+#'   `TB40E5_JPK_MS_man`.
 #' @param genome_length Optional positive integer. If supplied, used to
 #'   sanity-check that `anchor_position` does not exceed the reference
 #'   length. Recommended in scripts to catch coordinate errors early.
@@ -183,13 +188,7 @@ fit_decay_slopes <- function(combined,
     }
     .validate_positive_integer(min_bins, "min_bins")
 
-    if (!"distance_from_anchor" %in% names(combined)) {
-        if (is.null(anchor_position)) {
-            stop("Provide `anchor_position` or a `distance_from_anchor` ",
-                "column in `combined`.")
-        }
-        combined <- add_distance_from_anchor(combined, anchor_position)
-    }
+    combined <- .resolve_distance(combined, anchor_position)
 
     if (!is.null(window)) {
         if (!is.numeric(window) || length(window) != 1L ||

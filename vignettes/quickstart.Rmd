@@ -90,6 +90,26 @@ across the region you care about. For a 238 kb herpesvirus genome, 1000 bp
 (the default) gives 238. The toy genome here gives 20, which is small, and
 Section \@ref(step-5-sanity-check-the-result) returns to that.
 
+# Setting the anchor
+
+Every decay analysis measures distance from an **anchor** you supply.
+`anchor_position` has no default: the correct value is a property of your
+reference assembly, not of the organism, and an anchor taken from a
+different assembly produces an analysis that runs to completion and reports
+a p-value measured from the wrong place. Nothing downstream will flag it.
+
+Set it explicitly in every analysis. For HCMV `TB40E5_JPK_MS_man`, oriLyt is
+at 140,000 bp, which `oriLyt_anchor("TB40E5_JPK_MS_man")` returns.
+Coordinates near 93,000 bp derive from AD169 numbering (GenBank X17403) and
+do not apply to that assembly. For any other reference, take the coordinate
+from your own annotation.
+
+If you compute distances yourself with `add_distance_from_anchor()`, a later
+`anchor_position` must agree with the stored column; a mismatch is an error.
+
+The examples below use the shipped 2,000 bp toy genome, whose anchor is at
+1,000 bp. That number carries no meaning beyond this example.
+
 # Step 3: look at it
 
 Always look before you test.

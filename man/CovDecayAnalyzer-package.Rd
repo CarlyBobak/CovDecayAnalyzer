@@ -97,8 +97,8 @@ Useful links:
 Authors:
 \itemize{
   \item Carly Bobak \email{Carly.A.Bobak@dartmouth.edu}
-  \item Olivia Daigle (Original coverage decay analysis pipeline)
-  \item Noelle Kosarek (Original coverage decay analysis pipeline)
+  \item Olivia Daigle (Co-developed the R package)
+  \item Noelle Kosarek (Co-developed the statistical method)
 }
 
 }

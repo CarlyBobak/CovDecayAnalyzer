@@ -273,13 +273,7 @@ test_decay_slopes <- function(combined,
         stop("`reml` must be TRUE or FALSE.")
     }
 
-    if (!"distance_from_anchor" %in% names(combined)) {
-        if (is.null(anchor_position)) {
-            stop("Provide `anchor_position` or a `distance_from_anchor` ",
-                "column in `combined`.")
-        }
-        combined <- add_distance_from_anchor(combined, anchor_position)
-    }
+    combined <- .resolve_distance(combined, anchor_position)
 
     if (!is.null(window)) {
         if (!is.numeric(window) || length(window) != 1L ||

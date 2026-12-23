@@ -133,7 +133,7 @@ meaningful \code{n_random}.
 #                              genome_length = 238080)
 # res <- test_decay_significance(
 #     combined,
-#     anchor_position = 93000,       # HCMV OriLyt (verify vs. your reference)
+#     anchor_position = oriLyt_anchor("TB40E5_JPK_MS_man"),  # 140000 bp
 #     genome_length   = 238080,
 #     n_random        = 500,
 #     window          = 50000,
