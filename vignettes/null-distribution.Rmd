@@ -287,7 +287,7 @@ resid_df <- data.frame(
     fitted    = fitted(res$model),
     residual  = resid(res$model)
 )
-## Okabe-Ito vermillion rather than pure red, which is the package
+## Okabe-Ito vermillion, not pure red, which is the package
 ## convention and is legible under the common colour vision deficiencies.
 plot(
     resid_df$fitted, resid_df$residual,
@@ -322,10 +322,10 @@ The two answer different questions and are both useful. The LMM
 p-value at the observed anchor covers (1). The empirical p-value
 from `test_decay_significance()` covers (2).
 
-Permuting anchor positions rather than sample labels is what makes
-sense biologically for the second question. If coverage anomalies
-that happen to correlate with treatment are common across the genome
-(mapping artifacts, GC content, expression differences that shadow
+Permuting anchor positions is the biologically meaningful comparison
+for the second question. If coverage anomalies that happen to
+correlate with treatment are common across the genome (mapping
+artifacts, GC content, expression differences that shadow
 treatment), a group effect at any single anchor is not automatically
 biologically meaningful. Comparing to random positions calibrates
 against this background.
@@ -502,7 +502,7 @@ on your data and question, one of these might suit you better:
   form directly with `nlme::nlme`.
 - **Genome-wide coverage differential analysis.** If your question
   is really about differences at many positions across the genome
-  rather than at a single anchor, tools designed for windowed
+  instead of at a single anchor, tools designed for windowed
   differential coverage analysis
   (`r BiocStyle::Biocpkg("csaw")`,
   `r BiocStyle::Biocpkg("DESeq2")` on binned counts) are more

@@ -70,8 +70,7 @@ replication, but nothing in the methods is HCMV-specific.
 ## When to use something else
 
 - Your question is about coverage *at* features (peaks, binding sites, gene
-  bodies) rather than decay *from* an anchor. Use
-  `r BiocStyle::Biocpkg("csaw")`, or
+  bodies), not decay *from* an anchor. Use `r BiocStyle::Biocpkg("csaw")`, or
   `r BiocStyle::Biocpkg("DESeq2")`/`r BiocStyle::Biocpkg("edgeR")` on binned
   counts.
 - You need per-base modeling. This package works on bins.
@@ -269,7 +268,7 @@ The returned `decay_test` object carries:
 - `res$distance_scale`, `res$distance_center`: the factor distance was
   rescaled by internally, and the shift the random-effects term is centered
   on, in base pairs. Needed only if you read variance components off
-  `res$model` yourself rather than using `tau_slope`.
+  `res$model` yourself instead of using `tau_slope`.
 
 ```{r pairwise}
 res$pairwise
@@ -476,9 +475,8 @@ and what each means are tabulated in
 
 # Adapting to your own data
 
-- **Different genome.** Set `genome_length`, and choose an
-  `anchor_position` justified by biology rather than by the coverage profile
-  you are about to test.
+- **Different genome.** Set `genome_length`, and choose an `anchor_position`
+  justified by biology and not by the coverage profile you are about to test.
 - **Different sequencing tool.** Get your coverage into the five required
   columns, then either point `coverage_file` at the files or write a
   layout helper like `breseq_coverage_paths()`.
