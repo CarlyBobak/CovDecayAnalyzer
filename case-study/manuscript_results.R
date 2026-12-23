@@ -291,8 +291,7 @@ put("specific_SD_max", max(shared_tab$sample_specific_SD))
 ## takes it: tau_eff then reduces to the within-sample term sigma/sqrt(Sxx).
 tau_hat <- lmm_w$tau_slope
 sigma_hat <- lmm_w$sigma_resid
-tau_eff <- suppressMessages(
-    compute_tau_eff(tau_hat, sigma_hat, 1000L, glen, anchor, win))
+tau_eff <- compute_tau_eff(tau_hat, sigma_hat, 1000L, glen, anchor, win)
 tau_eff_emp <- sqrt(mean(tapply(sl_w$slope, sl_w$group, var)))
 put_sci("plan_tau_hat", tau_hat,
     if (tau_hat == 0) "at the boundary; tau_eff is the residual term alone"
@@ -344,10 +343,10 @@ for (r in seq_len(nrow(emp))) put(sprintf("check_%d_n%d_obs", match(emp$contrast
 delta_grid <- c(0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 11) * 1e-6
 grid <- expand.grid(Delta = delta_grid, G = 2:4, power = c(0.8, 0.9))
 grid$std_effect <- grid$Delta / tau_eff
-grid$n_per_group <- mapply(function(D, G, pw) suppressWarnings(
+grid$n_per_group <- suppressMessages(mapply(function(D, G, pw) suppressWarnings(
     calc_sample_size_from_params(tau_hat, sigma_hat, D, G, 1000L, glen, anchor,
         window = win, target_power = pw, max_n = 50L)),
-    grid$Delta, grid$G, grid$power)
+    grid$Delta, grid$G, grid$power))
 save_tab(grid, "sample-size-grid.csv")
 sens <- expand.grid(Delta = delta_grid, mult = c(0.5, 1, 1.5, 2))
 sens$n_per_group <- mapply(function(D, m) suppressWarnings(
@@ -406,7 +405,7 @@ writeLines(unlist(lapply(names(rows), function(k) c(paste0("%% ", k), rows[[k]],
 write.csv(do.call(rbind, nums), file.path(out_dir, "numbers.csv"), row.names = FALSE)
 
 ## ---- figures -----------------------------------------------------------
-theme_ms <- theme_minimal(base_size = 9) +
+theme_ms <- theme_minimal(base_size = 10) +
     theme(legend.position = "bottom", legend.title = element_blank(),
         panel.grid.minor = element_blank())
 slope_lab <- expression("Decay slope (" * 10^-6 * " per bp)")
@@ -429,7 +428,7 @@ pB <- ggplot(sl_plot, aes(group, slope6, fill = group)) +
     labs(x = NULL, y = slope_lab) + theme_ms + theme(legend.position = "none")
 ggsave(file.path(fig_dir, "case-decay.pdf"),
     (pA + pB + plot_layout(widths = c(1.5, 1)) + plot_annotation(tag_levels = "A")),
-    width = 7, height = 3.1)
+    width = 6.5, height = 3.9)
 
 ## Figure 2: near-zero bins and what they do to the slopes
 cb_plot <- as.data.frame(cb)
@@ -456,7 +455,7 @@ pD <- ggplot(sl3, aes(group, slope6, colour = group)) +
 ggsave(file.path(fig_dir, "case-near-zero.pdf"),
     ((pC + pD + plot_layout(widths = c(1, 1.5), guides = "collect") +
         plot_annotation(tag_levels = "A")) & theme(legend.position = "bottom")),
-    width = 7.2, height = 3.2)
+    width = 6.5, height = 4.0)
 
 ## Figure 3: samples per group needed, by effect size
 grid$G_lab <- factor(paste(grid$G, "groups"))
@@ -474,6 +473,6 @@ pE <- ggplot(grid, aes(Delta * 1e6, n_per_group, colour = G_lab)) +
     scale_colour_manual(values = okabe[c(6, 7, 4)]) +
     labs(x = expression("Slope difference to detect, " * Delta * " (" * 10^-6 * " per bp)"),
         y = "Samples per group") + theme_ms
-ggsave(file.path(fig_dir, "case-sample-size.pdf"), pE, width = 7, height = 3.0)
+ggsave(file.path(fig_dir, "case-sample-size.pdf"), pE, width = 6.5, height = 3.8)
 
 message("Wrote ", file.path(out_dir, "numbers.csv"), " and figures in ", fig_dir)
