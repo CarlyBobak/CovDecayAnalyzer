@@ -17,9 +17,11 @@ advisory path with one that acts or stops.
   begins at the smallest fraction examined, there is no range in which
   keeping the bins is safe. On clean data the filter costs at most 0.009 in
   power. Pass `filter_low_coverage = FALSE` for the previous behaviour.
-  `test_decay_significance()` applies the same treatment to the observed
-  anchor and to the random-anchor refits, so the two remain comparable; it
-  has no argument to disable it.
+  `null_distribution_F()` and `test_decay_significance()` take the argument
+  too and apply it to the observed anchor and to every random-anchor refit,
+  so the observed statistic and the null it is compared against are computed
+  on the same footing. Either way the bins are reported once rather than
+  once per refit.
 
 * `anchor_position` is no longer ignored when `combined` already carries a
   `distance_from_anchor` column. It is now used, and a disagreement between

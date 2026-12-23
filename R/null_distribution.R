@@ -145,6 +145,11 @@ compute_arm_ratio <- function(anchor_position, genome_length, window = NULL) {
 #'   anchors; if supplied, it is used only to compute the `arm_ratio`
 #'   geometric diagnostic (see Details), which is returned as an
 #'   attribute and triggers a message when it is below 0.3.
+#' @param filter_low_coverage Logical. Passed to [test_decay_slopes()] for
+#'   every random-anchor refit. If `TRUE` (default), bins whose normalized
+#'   coverage is below 0.05 of the sample median are removed before each
+#'   fit. Set `FALSE` to fit on all bins. Either way the bins are reported
+#'   once here rather than once per refit.
 #'
 #' @details
 #'
@@ -211,7 +216,8 @@ null_distribution_F <- function(combined,
                                 exclude = NULL,
                                 seed = NULL,
                                 BPPARAM = BiocParallel::SerialParam(),
-                                anchor_position = NULL) {
+                                anchor_position = NULL,
+                                filter_low_coverage = TRUE) {
     if (!is.data.frame(combined)) {
         stop("`combined` must be a data.frame or tibble.")
     }
@@ -265,12 +271,15 @@ null_distribution_F <- function(combined,
     candidate <- allowed[sample.int(length(allowed), size = n_draw)]
 
     ## Near-zero bins matter at every random anchor when the whole genome
-    ## is fitted, so warn once here and mute the per-anchor refits. With a
-    ## window the bins in play change with the anchor; the observed-anchor
-    ## fit in test_decay_significance() is the one that is checked.
+    ## is fitted, so report once here and mute the per-anchor refits. Which
+    ## report that is depends on `filter_low_coverage`: the refits remove
+    ## the bins and say so, or keep them and warn. With a window the bins in
+    ## play change with the anchor; the observed-anchor fit in
+    ## test_decay_significance() is the one that is checked.
     if (is.null(window)) {
-        .warn_low_coverage(combined[is.finite(combined$log_norm_cov), ,
-            drop = FALSE])
+        invisible(.apply_low_coverage(
+            combined[is.finite(combined$log_norm_cov), , drop = FALSE],
+            filter_low_coverage))
     }
 
     F_list <- BiocParallel::bplapply(
@@ -285,9 +294,10 @@ null_distribution_F <- function(combined,
                     res <- suppressMessages(.muffle_low_coverage(
                         test_decay_slopes(
                             combined,
-                            anchor_position = pos,
-                            window          = window,
-                            quiet           = TRUE
+                            anchor_position     = pos,
+                            window              = window,
+                            quiet               = TRUE,
+                            filter_low_coverage = filter_low_coverage
                         )))
                     res$F_stat
                 },
@@ -447,6 +457,12 @@ empirical_pvalue <- function(observed, null_dist) {
 #'   the sampled random anchor positions.
 #' @param BPPARAM A `BiocParallel::BiocParallelParam` instance
 #'   controlling parallelism. Default [BiocParallel::SerialParam()].
+#' @param filter_low_coverage Logical. If `TRUE` (default), bins whose
+#'   normalized coverage is below 0.05 of the sample median are removed
+#'   before fitting. The observed-anchor fit and the random-anchor refits
+#'   are treated the same way, so the observed statistic and the null it is
+#'   compared against are computed on the same footing. Set `FALSE` to fit
+#'   on all bins.
 #'
 #' @return An S3 object of class `"decay_significance"`, a named list
 #'   with elements:
@@ -507,7 +523,8 @@ test_decay_significance <- function(combined,
                                     exclude_radius = if (is.null(window)) 0
                                         else window,
                                     seed = NULL,
-                                    BPPARAM = BiocParallel::SerialParam()) {
+                                    BPPARAM = BiocParallel::SerialParam(),
+                                    filter_low_coverage = TRUE) {
     if (is.data.frame(combined) &&
         "distance_from_anchor" %in% names(combined)) {
         message("test_decay_significance: dropping pre-computed ",
@@ -526,9 +543,10 @@ test_decay_significance <- function(combined,
 
     anchor_test <- test_decay_slopes(
         combined,
-        anchor_position = anchor_position,
-        window          = window,
-        quiet           = TRUE
+        anchor_position     = anchor_position,
+        window              = window,
+        quiet               = TRUE,
+        filter_low_coverage = filter_low_coverage
     )
 
     exclude <- if (exclude_radius > 0) {
@@ -536,17 +554,19 @@ test_decay_significance <- function(combined,
             min(genome_length, anchor_position + exclude_radius))
     } else NULL
 
-    ## The observed-anchor fit above has already issued any near-zero
-    ## coverage warning; do not repeat it from the null distribution.
-    null_F <- .muffle_low_coverage(null_distribution_F(
+    ## The observed-anchor fit above has already reported any near-zero
+    ## bins, whether by removing them or by warning; do not repeat it from
+    ## the null distribution.
+    null_F <- suppressMessages(.muffle_low_coverage(null_distribution_F(
         combined,
-        genome_length = genome_length,
-        n_random      = n_random,
-        window        = window,
-        exclude       = exclude,
-        seed          = seed,
-        BPPARAM       = BPPARAM
-    ))
+        genome_length       = genome_length,
+        n_random            = n_random,
+        window              = window,
+        exclude             = exclude,
+        seed                = seed,
+        BPPARAM             = BPPARAM,
+        filter_low_coverage = filter_low_coverage
+    )))
 
     n_null_failed <- attr(null_F, "n_failed")
     null_F <- as.numeric(null_F)

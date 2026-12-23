@@ -12,7 +12,8 @@ test_decay_significance(
   window = NULL,
   exclude_radius = if (is.null(window)) 0 else window,
   seed = NULL,
-  BPPARAM = BiocParallel::SerialParam()
+  BPPARAM = BiocParallel::SerialParam(),
+  filter_low_coverage = TRUE
 )
 }
 \arguments{
@@ -50,6 +51,13 @@ the sampled random anchor positions.}
 
 \item{BPPARAM}{A \code{BiocParallel::BiocParallelParam} instance
 controlling parallelism. Default \code{\link[BiocParallel:SerialParam]{BiocParallel::SerialParam()}}.}
+
+\item{filter_low_coverage}{Logical. If \code{TRUE} (default), bins whose
+normalized coverage is below 0.05 of the sample median are removed
+before fitting. The observed-anchor fit and the random-anchor refits
+are treated the same way, so the observed statistic and the null it is
+compared against are computed on the same footing. Set \code{FALSE} to fit
+on all bins.}
 }
 \value{
 An S3 object of class \code{"decay_significance"}, a named list

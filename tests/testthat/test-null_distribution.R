@@ -419,7 +419,7 @@ test_that("null_distribution_F warns once, not once per random anchor", {
     d <- .lowcov_fake(G = 2, n = 4, seed = 9)
     res <- .collect_warnings(
         null_distribution_F(d, genome_length = 100000L, n_random = 4L,
-            seed = 1L))
+            seed = 1L, filter_low_coverage = FALSE))
     cls <- vapply(res$warnings, function(w) class(w)[1], character(1))
     expect_equal(sum(cls == "cda_low_coverage_warning"), 1L)
 })
@@ -449,4 +449,43 @@ test_that("test_decay_significance is silent after filtering", {
             genome_length = 100000L, n_random = 4L, seed = 1L))
     cls <- vapply(res$warnings, function(w) class(w)[1], character(1))
     expect_equal(sum(cls == "cda_low_coverage_warning"), 0L)
+})
+
+
+## ---------------------------------------------------------------------
+## filter_low_coverage reaches the random-anchor machinery
+## ---------------------------------------------------------------------
+
+test_that("test_decay_significance passes filter_low_coverage through", {
+    skip_if_not_installed("lmerTest")
+    skip_if_not_installed("emmeans")
+    d <- .lowcov_fake(G = 2, n = 4, seed = 9)
+
+    ## FALSE restores the warn-and-keep path, once rather than per refit.
+    res <- .collect_warnings(
+        test_decay_significance(d, anchor_position = 0,
+            genome_length = 100000L, n_random = 4L, seed = 1L,
+            filter_low_coverage = FALSE))
+    cls <- vapply(res$warnings, function(w) class(w)[1], character(1))
+    expect_equal(sum(cls == "cda_low_coverage_warning"), 1L)
+
+    ## The observed statistic differs between the two, because the bins
+    ## that drive it are present in one and absent in the other.
+    filt <- suppressMessages(
+        test_decay_significance(d, anchor_position = 0,
+            genome_length = 100000L, n_random = 4L, seed = 1L))
+    expect_false(isTRUE(all.equal(
+        filt$anchor_test$F_stat, res$value$anchor_test$F_stat)))
+})
+
+test_that("null_distribution_F reports near-zero bins once, not per refit", {
+    skip_if_not_installed("lmerTest")
+    skip_if_not_installed("emmeans")
+    d <- .lowcov_fake(G = 2, n = 4, seed = 9)
+
+    ## Default: the refits remove the bins, and that is what is reported.
+    msgs <- testthat::capture_messages(
+        null_distribution_F(d, genome_length = 100000L, n_random = 4L,
+            seed = 1L))
+    expect_equal(sum(grepl("^Removed [0-9]+ of", msgs)), 1L)
 })

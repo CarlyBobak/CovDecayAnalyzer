@@ -12,7 +12,8 @@ null_distribution_F(
   exclude = NULL,
   seed = NULL,
   BPPARAM = BiocParallel::SerialParam(),
-  anchor_position = NULL
+  anchor_position = NULL,
+  filter_low_coverage = TRUE
 )
 }
 \arguments{
@@ -57,6 +58,12 @@ observed anchor of interest. It is not used to draw the random
 anchors; if supplied, it is used only to compute the \code{arm_ratio}
 geometric diagnostic (see Details), which is returned as an
 attribute and triggers a message when it is below 0.3.}
+
+\item{filter_low_coverage}{Logical. Passed to \code{\link[=test_decay_slopes]{test_decay_slopes()}} for
+every random-anchor refit. If \code{TRUE} (default), bins whose normalized
+coverage is below 0.05 of the sample median are removed before each
+fit. Set \code{FALSE} to fit on all bins. Either way the bins are reported
+once here rather than once per refit.}
 }
 \value{
 A numeric vector of length at most \code{n_random} containing
